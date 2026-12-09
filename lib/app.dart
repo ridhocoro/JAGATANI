@@ -16,6 +16,7 @@ import 'screens/report/report_screen.dart';
 import 'screens/community/community_screen.dart';
 import 'screens/profile/profile_screen.dart';
 import 'screens/notification/notification_screen.dart';
+import 'widgets/double_back_exit_handler.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -91,7 +92,13 @@ class JagaTaniApp extends StatelessWidget {
       title: AppConstants.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      routerConfig: _router,
+      routeInformationProvider: _router.routeInformationProvider,
+      routeInformationParser: _router.routeInformationParser,
+      routerDelegate: _router.routerDelegate,
+      backButtonDispatcher: JagaTaniBackButtonDispatcher(
+        navigatorKey: rootNavigatorKey,
+        router: _router,
+      ),
     );
   }
 }

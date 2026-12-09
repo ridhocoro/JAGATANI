@@ -23,7 +23,7 @@ class MqttService extends ChangeNotifier {
   String get statusMessage => _statusMessage;
 
   // Settings
-  String broker = 'broker.emqx.io';
+  String broker = 'broker.hivemq.com';
   int port = 1883;
   String clientId = 'JagaTani_Gateway_Client';
   String username = '';
@@ -70,7 +70,10 @@ class MqttService extends ChangeNotifier {
   Future<void> loadSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      broker = prefs.getString('mqtt_broker') ?? broker;
+      final savedBroker = prefs.getString('mqtt_broker');
+      broker = (savedBroker == null || savedBroker == 'broker.emqx.io')
+          ? 'broker.hivemq.com'
+          : savedBroker;
       port = prefs.getInt('mqtt_port') ?? port;
       clientId = prefs.getString('mqtt_client_id') ?? clientId;
       username = prefs.getString('mqtt_username') ?? username;
@@ -121,7 +124,7 @@ class MqttService extends ChangeNotifier {
   }
 
   Future<bool> connect() async {
-    _statusMessage = 'Menghubungkan ke Zigbee Gateway...';
+    _statusMessage = 'Menghubungkan ke HiveMQ ($broker)...';
     notifyListeners();
 
     try {

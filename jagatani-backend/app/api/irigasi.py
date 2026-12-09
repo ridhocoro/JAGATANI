@@ -56,10 +56,17 @@ def post_keputusan_irigasi(req: IrigasiRequest) -> Dict[str, Any]:
     zona = req.zona_id
     df_hist = get_latest_zone_sensors(zona, limit_hours=24)
     
+    weather = fetch_forecast_24h()
+    forecast_rain_6h = req.prakiraan_hujan_6jam if req.prakiraan_hujan_6jam is not None else weather.get("total_hujan_6jam", 0.0)
+    forecast_rain_24h = req.prakiraan_hujan_24jam if req.prakiraan_hujan_24jam is not None else weather.get("total_hujan_24jam", 0.0)
+    cuaca_jam = weather.get("prakiraan_per_jam", [])
+    open_meteo_temp = float(cuaca_jam[0].get("suhu", 30.0)) if cuaca_jam else 30.0
+    open_meteo_hum = float(cuaca_jam[0].get("kelembaban_udara", 70.0)) if cuaca_jam else 70.0
+
     if req.kelembaban_tanah is not None:
         soil_current = req.kelembaban_tanah
-        temp_current = req.suhu_udara if req.suhu_udara is not None else 30.0
-        hum_current = req.kelembaban_udara if req.kelembaban_udara is not None else 70.0
+        temp_current = req.suhu_udara if req.suhu_udara is not None else open_meteo_temp
+        hum_current = req.kelembaban_udara if req.kelembaban_udara is not None else open_meteo_hum
         is_rain = req.hujan if req.hujan is not None else 0
         history_soil = req.riwayat_kelembaban if req.riwayat_kelembaban else [soil_current] * 24
         last_dt = pd.Timestamp.now()
@@ -74,17 +81,13 @@ def post_keputusan_irigasi(req: IrigasiRequest) -> Dict[str, Any]:
             }
         latest = df_hist.iloc[-1]
         soil_current = float(latest["kelembaban_tanah"])
-        temp_current = float(latest["suhu_udara"])
-        hum_current = float(latest["kelembaban_udara"])
+        temp_current = open_meteo_temp
+        hum_current = open_meteo_hum
         is_rain = int(latest["hujan"]) if "hujan" in latest else 0
         history_soil = df_hist["kelembaban_tanah"].tolist()
         while len(history_soil) < 24:
             history_soil.insert(0, history_soil[0])
         last_dt = pd.to_datetime(latest["timestamp"])
-
-    weather = fetch_forecast_24h()
-    forecast_rain_6h = req.prakiraan_hujan_6jam if req.prakiraan_hujan_6jam is not None else weather.get("total_hujan_6jam", 0.0)
-    forecast_rain_24h = req.prakiraan_hujan_24jam if req.prakiraan_hujan_24jam is not None else weather.get("total_hujan_24jam", 0.0)
 
     feat_vec = build_realtime_feature_vector(
         history_24h_soil=history_soil,

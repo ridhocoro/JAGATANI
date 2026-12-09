@@ -26,7 +26,7 @@
 const char* WIFI_SSID     = "JAGATANI_WIFI";
 const char* WIFI_PASSWORD = "PasswordRahasia";
 
-const char* MQTT_BROKER   = "broker.emqx.io";
+const char* MQTT_BROKER   = "broker.hivemq.com";
 const int   MQTT_PORT     = 1883;
 const char* MQTT_USER     = "";
 const char* MQTT_PASS     = "";

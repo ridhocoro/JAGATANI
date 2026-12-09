@@ -8,7 +8,6 @@ import 'package:jaga_tani/core/theme/app_colors.dart';
 import 'package:jaga_tani/data/services/mqtt_service.dart';
 import 'package:jaga_tani/data/services/notification_service.dart';
 import 'package:jaga_tani/data/services/weather_service.dart';
-import 'package:jaga_tani/widgets/exit_confirmation_dialog.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -103,16 +102,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        final shouldExit = await showExitConfirmationDialog(context);
-        if (shouldExit) {
-          await SystemNavigator.pop();
-        }
-      },
-      child: Scaffold(
+    return Scaffold(
         backgroundColor: AppColors.background,
         body: Column(
         children: [
@@ -132,7 +122,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(height: 20),
                   _buildGatewayStatusBar(),
                   const SizedBox(height: 20),
-                  _buildSectionTitle('Sensor Real-Time (Zigbee IoT)'),
+                  _buildSectionTitle('Sensor Real-Time (IoT HiveMQ)'),
                   const SizedBox(height: 12),
                   _buildSensorGrid(),
                   const SizedBox(height: 20),
@@ -156,9 +146,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
       // ── Bottom Navigation ──────────────────────────────────────────────────
       bottomNavigationBar: _buildBottomNav(context),
-    ),
-  );
-}
+    );
+  }
 
   // ══════════════════════════════════════════════════════════════════════════
   // HEADER
@@ -588,7 +577,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // ZIGBEE GATEWAY & MQTT STATUS BAR (NEUBRUTALISM)
+  // HIVEMQ MQTT BROKER STATUS BAR (NEUBRUTALISM)
   // ══════════════════════════════════════════════════════════════════════════
   Widget _buildGatewayStatusBar() {
     return GestureDetector(
@@ -624,7 +613,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'ZIGBEE GATEWAY (MQTT)',
+                    'HIVEMQ MQTT BROKER',
                     style: GoogleFonts.spaceGrotesk(
                       fontWeight: FontWeight.w900,
                       fontSize: 13,

@@ -1,0 +1,17 @@
+Cabai__bbwv2_infection
+Cabai__healthy
+Cabai__yellow_leaf_symptom
+Jagung__blight
+Jagung__common_rust
+Jagung__gray_leaf_spot
+Jagung__healthy
+Padi__bacterial_leaf_blight
+Padi__bacterial_leaf_streak
+Padi__bacterial_panicle_blight
+Padi__blast
+Padi__brown_spot
+Padi__dead_heart
+Padi__downy_mildew
+Padi__hispa
+Padi__normal
+Padi__tungro

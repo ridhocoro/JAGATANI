@@ -1,35 +1,56 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:jaga_tani/core/constants/app_constants.dart';
 import 'package:jaga_tani/core/theme/app_colors.dart';
 
 DateTime? _lastBackPressTime;
 OverlayEntry? _currentToastEntry;
 
-/// Custom BackButtonDispatcher yang menginterceptsi SEMUA back button event
+/// Custom BackButtonDispatcher yang mengintersepsi SEMUA back button event
 /// dari sistem Android sebelum GoRouter/Navigator memprosesnya.
 class JagaTaniBackButtonDispatcher extends RootBackButtonDispatcher {
   final GlobalKey<NavigatorState> navigatorKey;
+  final GoRouter router;
 
-  JagaTaniBackButtonDispatcher({required this.navigatorKey});
+  JagaTaniBackButtonDispatcher({
+    required this.navigatorKey,
+    required this.router,
+  });
 
   @override
   Future<bool> didPopRoute() async {
-    // Dapatkan lokasi route saat ini dari GoRouter
     final context = navigatorKey.currentContext;
     if (context == null) {
       return super.didPopRoute();
     }
 
-    // Cek apakah halaman saat ini adalah halaman tab utama
-    // Caranya: coba cek apakah Navigator bisa pop (ada history)
+    // 1. Jika ada sub-halaman yang di-push (canPop == true), pop seperti biasa
     final navigator = navigatorKey.currentState;
     if (navigator != null && navigator.canPop()) {
-      // Ada history, biarkan Navigator handle (pop biasa)
       return super.didPopRoute();
     }
 
-    // Tidak ada history (halaman root/tab) → tangani double-back
+    // 2. Cek path aktif dari GoRouter
+    final currentPath = router.routerDelegate.currentConfiguration.uri.path;
+
+    // Halaman awal sebelum masuk beranda: biarkan keluar langsung
+    if (currentPath == AppConstants.routeSplash ||
+        currentPath == AppConstants.routeOnboarding ||
+        currentPath == AppConstants.routeConfig ||
+        currentPath == AppConstants.routeRegister) {
+      return super.didPopRoute();
+    }
+
+    // Tab utama selain Dashboard (/monitoring, /control, /ai, /profile, dll.):
+    // arahkan kembali ke /dashboard terlebih dahulu
+    if (currentPath != AppConstants.routeDashboard) {
+      router.go(AppConstants.routeDashboard);
+      return true;
+    }
+
+    // 3. Sudah di /dashboard → tangani double-back dalam 2 detik
     final shouldExit = _handleDoubleBackToExit(context);
     if (shouldExit) {
       await SystemNavigator.pop();

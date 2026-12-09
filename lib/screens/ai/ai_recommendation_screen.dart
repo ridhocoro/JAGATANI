@@ -1241,11 +1241,9 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
           const SizedBox(height: 12),
           Row(
             children: [
-              _buildSensorChip('🧪 pH Tanah', '${f.phTanah}', f.phTanah >= 5.5 && f.phTanah <= 7.5),
+              _buildSensorChip('💧 Kelembaban Tanah', '${f.kelembabanTanah}%', f.kelembabanTanah >= 30.0),
               const SizedBox(width: 8),
-              _buildSensorChip('💧 Kelembaban', '${f.kelembabanTanah}%', f.kelembabanTanah >= 30.0),
-              const SizedBox(width: 8),
-              _buildSensorChip('🌧️ Hujan 24h', '${f.curahHujan24h} mm', f.curahHujan24h < 20.0),
+              _buildSensorChip('🌧️ Hujan 24j (Open-Meteo)', '${f.curahHujan24h} mm', f.curahHujan24h < 20.0),
             ],
           ),
           const SizedBox(height: 14),

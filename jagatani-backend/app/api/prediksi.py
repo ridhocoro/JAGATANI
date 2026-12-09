@@ -82,18 +82,24 @@ def get_prediksi_kelembaban(
     selisih_jam = (current_wall_time - last_dt).total_seconds() / 3600.0
     is_stale = selisih_jam > 24.0
 
+    weather_data = fetch_forecast_24h(lat=lat, lng=lng)
+    forecast_rain_6h = weather_data.get("total_hujan_6jam", 0.0)
+    forecast_rain_24h = weather_data.get("total_hujan_24jam", 0.0)
+    prakiraan_cuaca_jam = weather_data.get("prakiraan_per_jam", [])
+
     soil_current = float(latest_row["kelembaban_tanah"])
-    temp_current = float(latest_row["suhu_udara"])
-    hum_current = float(latest_row["kelembaban_udara"])
+    # Suhu & kelembaban udara diambil dari Open-Meteo (karena hardware hanya memiliki sensor tanah & hujan)
+    if prakiraan_cuaca_jam:
+        temp_current = float(prakiraan_cuaca_jam[0].get("suhu", latest_row["suhu_udara"]))
+        hum_current = float(prakiraan_cuaca_jam[0].get("kelembaban_udara", latest_row["kelembaban_udara"]))
+    else:
+        temp_current = float(latest_row["suhu_udara"])
+        hum_current = float(latest_row["kelembaban_udara"])
     rain_current = float(latest_row["curah_hujan"]) if "curah_hujan" in latest_row else 0.0
 
     history_soil = df_hist["kelembaban_tanah"].tolist()
     while len(history_soil) < 24:
         history_soil.insert(0, history_soil[0])
-
-    weather_data = fetch_forecast_24h(lat=lat, lng=lng)
-    forecast_rain_6h = weather_data.get("total_hujan_6jam", 0.0)
-    forecast_rain_24h = weather_data.get("total_hujan_24jam", 0.0)
 
     # Bangun vektor fitur input inferensi
     feat_vec = build_realtime_feature_vector(
@@ -109,12 +115,11 @@ def get_prediksi_kelembaban(
     preds_24h = model.predict(feat_vec)[0]
 
     # Ambil metrik dari model terpilih
-    model_name = metrics.get("model_terpilih", "linear_regression") if metrics else "linear_regression"
-    rmse = metrics.get("rmse_model_terpilih", 6.46) if metrics else 6.46
-    mae = metrics.get("mae_model_terpilih", 4.13) if metrics else 4.13
+    model_name = metrics.get("model_terpilih", "random_forest_regressor") if metrics else "random_forest_regressor"
+    rmse = metrics.get("rmse_model_terpilih", 7.257) if metrics else 7.257
+    mae = metrics.get("mae_model_terpilih", 4.521) if metrics else 4.521
 
     forecast_points = []
-    prakiraan_cuaca_jam = weather_data.get("prakiraan_per_jam", [])
 
     for h in range(1, 25):
         val = float(preds_24h[h - 1])

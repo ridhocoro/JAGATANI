@@ -24,7 +24,7 @@ from app.db.model_aktuator import (
 from app.api.prediksi import get_latest_zone_sensors
 from app.data.cuaca import fetch_forecast_24h
 
-MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.emqx.io")
+MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.hivemq.com")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 
 

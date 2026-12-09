@@ -54,7 +54,7 @@ class _ZigbeeMqttConfigScreenState extends State<ZigbeeMqttConfigScreen> {
 
   void _applyDefaultCloud() {
     setState(() {
-      _brokerController.text = 'broker.emqx.io';
+      _brokerController.text = 'broker.hivemq.com';
       _portController.text = '1883';
       _baseTopicController.text = 'zigbee2mqtt';
       _sensorTopicController.text = 'zigbee2mqtt/sensor_lahan';
@@ -135,10 +135,10 @@ class _ZigbeeMqttConfigScreenState extends State<ZigbeeMqttConfigScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'GATEWAY ZIGBEE MQTT',
+                          'KONFIGURASI HIVEMQ MQTT',
                           style: GoogleFonts.spaceGrotesk(
                             color: Colors.white,
-                            fontSize: 18,
+                            fontSize: 17,
                             fontWeight: FontWeight.w900,
                             letterSpacing: 1,
                           ),
@@ -188,7 +188,7 @@ class _ZigbeeMqttConfigScreenState extends State<ZigbeeMqttConfigScreen> {
                               ),
                               child: Center(
                                 child: Text(
-                                  '☁️ Cloud (EMQX)',
+                                  '☁️ Cloud (HiveMQ)',
                                   style: GoogleFonts.spaceGrotesk(fontSize: 11, fontWeight: FontWeight.w800),
                                 ),
                               ),
@@ -227,7 +227,7 @@ class _ZigbeeMqttConfigScreenState extends State<ZigbeeMqttConfigScreen> {
                     const SizedBox(height: 8),
 
                     _buildLabel('Broker Host / IP Gateway'),
-                    _buildTextField(_brokerController, 'contoh: broker.emqx.io atau 192.168.1.100'),
+                    _buildTextField(_brokerController, 'contoh: broker.hivemq.com atau cluster.hivemq.cloud'),
                     const SizedBox(height: 12),
 
                     Row(

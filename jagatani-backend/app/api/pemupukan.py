@@ -88,7 +88,9 @@ def get_rekomendasi_pemupukan(
                 "rekomendasi": []
             }
         latest = df_hist.iloc[-1]
-        ph_current = float(latest["ph_tanah"])
+        # Hardware menggunakan sensor kelembaban tanah & rain sensor (tanpa sensor pH fisik),
+        # sehingga nilai pH menggunakan input manual jika ada atau default netral optimal 6.5.
+        ph_current = float(ph_manual) if ph_manual is not None else 6.5
         soil_humidity = float(latest["kelembaban_tanah"])
         
         # Menggunakan sumber prakiraan cuaca yang sama persis dengan F-01
