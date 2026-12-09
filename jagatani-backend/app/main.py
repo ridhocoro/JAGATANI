@@ -8,6 +8,7 @@ from app.api.irigasi import router as irigasi_router
 from app.api.pemupukan import router as pemupukan_router
 from app.api.aktuator import router as aktuator_router
 from app.db.model_aktuator import init_aktuator_db
+from app.data.ingest import start_mqtt_listener_background
 
 app = FastAPI(
     title="JagaTani AI & Decision Backend",
@@ -35,6 +36,8 @@ app.include_router(aktuator_router, tags=["A-01: Pengairan & Aktuator"])
 def on_startup():
     # Inisialisasi tabel database SQLite
     init_aktuator_db()
+    # Mulai mendengarkan data sensor dari MQTT
+    start_mqtt_listener_background()
 
 
 @app.get("/")

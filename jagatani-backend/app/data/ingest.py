@@ -2,105 +2,173 @@ import os
 import json
 import sqlite3
 import datetime
-from typing import Dict, Any
+import threading
+import time
+from typing import Dict, Any, Optional
+
+import requests
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "jagatani.db")
+LAT = float(os.getenv("DEFAULT_LAT", "-6.5971"))
+LNG = float(os.getenv("DEFAULT_LNG", "106.8060"))
+MIN_INTERVAL_DETIK = 60  # simpan maksimal 1 data per zona per menit
+
+_last_saved: Dict[str, float] = {}
+
+CREATE_SQL = """
+    CREATE TABLE {name} (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp TEXT NOT NULL,
+        zona_id TEXT NOT NULL,
+        kelembaban_tanah REAL NOT NULL,
+        ph_tanah REAL,
+        suhu_udara REAL NOT NULL,
+        kelembaban_udara REAL NOT NULL,
+        suhu_tanah REAL,
+        intensitas_cahaya REAL,
+        curah_hujan REAL,
+        hujan INTEGER,
+        status_pompa INTEGER
+    )
+"""
+
+KOLOM = ("id, timestamp, zona_id, kelembaban_tanah, ph_tanah, suhu_udara, "
+         "kelembaban_udara, suhu_tanah, intensitas_cahaya, curah_hujan, hujan, status_pompa")
 
 
 def init_db():
+    """Membuat tabel jika belum ada. Jika tabel lama masih mewajibkan ph_tanah, tabel dibangun ulang tanpa kehilangan data."""
     conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS sensor_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp TEXT NOT NULL,
-            zona_id TEXT NOT NULL,
-            kelembaban_tanah REAL NOT NULL,
-            ph_tanah REAL NOT NULL,
-            suhu_udara REAL NOT NULL,
-            kelembaban_udara REAL NOT NULL,
-            suhu_tanah REAL,
-            intensitas_cahaya REAL,
-            curah_hujan REAL,
-            hujan INTEGER,
-            status_pompa INTEGER
-        )
-    """)
+    cur = conn.cursor()
+    cur.execute(CREATE_SQL.format(name="sensor_logs").replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1))
+    info = cur.execute("PRAGMA table_info(sensor_logs)").fetchall()
+    ph_wajib = any(row[1] == "ph_tanah" and row[3] == 1 for row in info)
+    if ph_wajib:
+        cur.execute("ALTER TABLE sensor_logs RENAME TO sensor_logs_lama")
+        cur.execute(CREATE_SQL.format(name="sensor_logs"))
+        cur.execute(f"INSERT INTO sensor_logs ({KOLOM}) SELECT {KOLOM} FROM sensor_logs_lama")
+        cur.execute("DROP TABLE sensor_logs_lama")
     conn.commit()
     conn.close()
 
 
-def save_sensor_reading(data: Dict[str, Any]) -> int:
+def ambil_cuaca_sekarang() -> Optional[Dict[str, float]]:
+    """Mengambil suhu, kelembapan udara, dan curah hujan saat ini dari Open-Meteo."""
+    try:
+        r = requests.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": LAT,
+                "longitude": LNG,
+                "current": "temperature_2m,relative_humidity_2m,precipitation",
+                "timezone": "Asia/Jakarta",
+            },
+            timeout=8,
+        )
+        r.raise_for_status()
+        cur = r.json().get("current", {})
+        return {
+            "suhu_udara": float(cur["temperature_2m"]),
+            "kelembaban_udara": float(cur["relative_humidity_2m"]),
+            "curah_hujan": float(cur.get("precipitation", 0.0)),
+        }
+    except Exception as e:
+        print(f"[Ingest] Gagal mengambil data Open-Meteo: {e}")
+        return None
+
+
+def save_sensor_reading(data: Dict[str, Any]) -> Optional[int]:
     """
-    Menyimpan satu paket data telemetri sensor dari MQTT ke SQLite.
-    Format payload:
-    {
-        "timestamp": "2026-11-23 16:30:00",
-        "zona_id": "zone_a",
-        "kelembaban_tanah": 45.2,
-        "ph_tanah": 6.3,
-        "suhu_udara": 31.2,
-        "kelembaban_udara": 72.0,
-        "suhu_tanah": 28.5,
-        "intensitas_cahaya": 42000.0,
-        "curah_hujan": 0.0,
-        "hujan": 0,
-        "status_pompa": 0
-    }
+    Menyimpan data kelembapan tanah dari ESP32.
+    Payload minimal: {"zona_id": "zone_a", "kelembaban_tanah": 45}
+    Waktu diambil dari server. Suhu dan kelembapan udara diambil dari Open-Meteo.
+    Jika Open-Meteo gagal, data tidak disimpan agar tidak ada nilai palsu.
     """
+    zona = str(data.get("zona_id", "zone_a"))
+    soil = data.get("kelembaban_tanah", data.get("soil_moisture"))
+    if soil is None:
+        raise ValueError("kelembaban_tanah tidak ditemukan dalam payload")
+
+    now = time.time()
+    if now - _last_saved.get(zona, 0) < MIN_INTERVAL_DETIK:
+        return None
+
+    cuaca = ambil_cuaca_sekarang()
+    if cuaca is None:
+        return None
+
+    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    hujan = 1 if cuaca["curah_hujan"] > 0 else 0
+
     init_db()
     conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-
-    ts = data.get("timestamp", datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-    zona = data.get("zona_id", "zone_a")
-    soil_h = float(data.get("kelembaban_tanah", 50.0))
-    ph = float(data.get("ph_tanah", 6.5))
-    temp = float(data.get("suhu_udara", 30.0))
-    hum = float(data.get("kelembaban_udara", 70.0))
-    soil_t = float(data.get("suhu_tanah", temp - 2.0))
-    light = float(data.get("intensitas_cahaya", 0.0))
-    rain = float(data.get("curah_hujan", 0.0))
-    is_rain = int(data.get("hujan", 1 if rain > 0 else 0))
-    pump = int(data.get("status_pompa", 0))
-
-    cursor.execute("""
-        INSERT INTO sensor_logs 
-        (timestamp, zona_id, kelembaban_tanah, ph_tanah, suhu_udara, kelembaban_udara, suhu_tanah, intensitas_cahaya, curah_hujan, hujan, status_pompa)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (ts, zona, soil_h, ph, temp, hum, soil_t, light, rain, is_rain, pump))
-
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO sensor_logs
+        (timestamp, zona_id, kelembaban_tanah, ph_tanah, suhu_udara, kelembaban_udara,
+         suhu_tanah, intensitas_cahaya, curah_hujan, hujan, status_pompa)
+        VALUES (?, ?, ?, NULL, ?, ?, NULL, NULL, ?, ?, NULL)
+        """,
+        (ts, zona, float(soil), cuaca["suhu_udara"], cuaca["kelembaban_udara"],
+         cuaca["curah_hujan"], hujan),
+    )
     conn.commit()
-    inserted_id = cursor.lastrowid
+    rid = cur.lastrowid
     conn.close()
-    return inserted_id
+    _last_saved[zona] = now
+    print(f"[Ingest] Data {zona} tersimpan id={rid} kelembaban={soil}%")
+    return rid
 
 
-def start_mqtt_listener(broker_host="localhost", broker_port=1883, topic="jagatani/sensor/#"):
-    """
-    Menghubungkan ke broker MQTT dan mendengarkan data sensor.
-    (Hanya dijalankan jika broker aktif).
-    """
-    try:
-        import paho.mqtt.client as mqtt
+def _run_listener():
+    """Berlangganan MQTT (HiveMQ) dan menyimpan data sensor. Berjalan di thread terpisah."""
+    import paho.mqtt.client as mqtt
 
-        def on_connect(client, userdata, flags, rc):
-            print(f"[MQTT] Terhubung ke broker dengan return code {rc}")
-            client.subscribe(topic)
+    broker = os.getenv("MQTT_BROKER", "broker.hivemq.com")
+    port = int(os.getenv("MQTT_PORT", "1883"))
+    username = os.getenv("MQTT_USERNAME", "")
+    password = os.getenv("MQTT_PASSWORD", "")
+    use_tls = os.getenv("MQTT_USE_TLS", "false").lower() == "true"
+    topic = os.getenv("MQTT_SENSOR_TOPIC", "jagatani/sensor/#")
 
-        def on_message(client, userdata, msg):
-            try:
-                payload_str = msg.payload.decode("utf-8")
-                payload = json.loads(payload_str)
-                row_id = save_sensor_reading(payload)
-                print(f"[MQTT] Data tersimpan id={row_id} topik={msg.topic}")
-            except Exception as e:
-                print(f"[MQTT Error] Gagal parsing pesan: {e}")
+    def on_connect(client, userdata, flags, reason_code, properties):
+        print(f"[MQTT Listener] Terhubung (rc={reason_code}), subscribe ke {topic}")
+        client.subscribe(topic)
 
-        client = mqtt.Client()
-        client.on_connect = on_connect
-        client.on_message = on_message
-        client.connect(broker_host, broker_port, 60)
-        client.loop_forever()
-    except Exception as e:
-        print(f"[MQTT] Tidak dapat terhubung ke broker ({e}). Berjalan dalam mode database lokal.")
+    def on_message(client, userdata, msg):
+        try:
+            payload = json.loads(msg.payload.decode("utf-8"))
+            if not isinstance(payload, dict):
+                return
+            if "zona_id" not in payload:
+                payload["zona_id"] = msg.topic.split("/")[-1]
+            save_sensor_reading(payload)
+        except Exception as e:
+            print(f"[MQTT Listener] Gagal memproses pesan dari {msg.topic}: {e}")
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    if username:
+        client.username_pw_set(username, password)
+    if use_tls:
+        client.tls_set()
+    client.on_connect = on_connect
+    client.on_message = on_message
+
+    while True:
+        try:
+            client.connect(broker, port, 60)
+            client.loop_forever()
+        except Exception as e:
+            print(f"[MQTT Listener] Gagal terhubung ({e}). Coba lagi dalam 10 detik.")
+            time.sleep(10)
+
+
+def start_mqtt_listener_background() -> Optional[threading.Thread]:
+    """Menjalankan listener MQTT di background. Matikan dengan ENABLE_MQTT_LISTENER=false."""
+    if os.getenv("ENABLE_MQTT_LISTENER", "true").lower() != "true":
+        print("[MQTT Listener] Dinonaktifkan (ENABLE_MQTT_LISTENER=false)")
+        return None
+    t = threading.Thread(target=_run_listener, daemon=True)
+    t.start()
+    return t

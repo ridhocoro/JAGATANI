@@ -563,7 +563,6 @@ class _ControlScreenState extends State<ControlScreen> {
                                       _zones[i]['remaining'] = _formatRemaining(durStr);
                                     });
 
-                                    MqttService().publishPumpCommand(true, zoneId: zoneId);
                                     AktuatorService.triggerPompa(zonaId: zoneId, durasiMenit: durMinutes);
 
                                     ScaffoldMessenger.of(context).showSnackBar(
@@ -611,7 +610,6 @@ class _ControlScreenState extends State<ControlScreen> {
                                       _zones[i]['remaining'] = null;
                                     });
 
-                                    MqttService().publishPumpCommand(false, zoneId: zoneId);
                                     AktuatorService.matikanPompa(zoneId);
 
                                     ScaffoldMessenger.of(context).showSnackBar(

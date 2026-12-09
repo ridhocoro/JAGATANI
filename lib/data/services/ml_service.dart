@@ -4,7 +4,7 @@ import 'package:jaga_tani/data/models/ml_result_models.dart';
 
 class MlService {
   // IP Server FastAPI di jaringan lokal Wi-Fi agar bisa diakses langsung dari HP fisik
-  static String baseUrl = 'http://192.168.1.10:8000';
+  static String baseUrl = 'https://jagatani-production.up.railway.app';
   static const Duration requestTimeout = Duration(seconds: 4);
 
   /// Mengubah alamat server backend secara dinamis dari aplikasi
