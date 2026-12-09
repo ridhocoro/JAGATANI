@@ -20,7 +20,7 @@ class _ControlScreenState extends State<ControlScreen> {
   // setelah integrasi MqttService / endpoint status selesai.
   final List<Map<String, dynamic>> _zones = [
     {
-      'id': 'zona_a',
+      'id': 'zone_a',
       'name': 'Zona A',
       'crop': 'Padi',
       'area': '1.5 Ha',
@@ -31,7 +31,7 @@ class _ControlScreenState extends State<ControlScreen> {
       'status': 'Standby',
     },
     {
-      'id': 'zona_b',
+      'id': 'zone_b',
       'name': 'Zona B',
       'crop': 'Jagung',
       'area': '0.8 Ha',
@@ -42,7 +42,7 @@ class _ControlScreenState extends State<ControlScreen> {
       'status': 'Standby',
     },
     {
-      'id': 'zona_c',
+      'id': 'zone_c',
       'name': 'Zona C',
       'crop': 'Cabai',
       'area': '0.5 Ha',
@@ -104,9 +104,9 @@ class _ControlScreenState extends State<ControlScreen> {
     final messenger = ScaffoldMessenger.of(context);
 
     const Map<String, String> zonaIdPupuk = {
-      'Zona A (Padi)': 'zona_a',
-      'Zona B (Jagung)': 'zona_b',
-      'Zona C (Cabai)': 'zona_c',
+      'Zona A (Padi)': 'zone_a',
+      'Zona B (Jagung)': 'zone_b',
+      'Zona C (Cabai)': 'zone_c',
     };
 
     showModalBottomSheet(
@@ -248,7 +248,7 @@ class _ControlScreenState extends State<ControlScreen> {
 
                     // Catat ke log AktuatorService & notifikasi ponsel
                     await AktuatorService.catatPemupukan(
-                      zonaId: zonaIdPupuk[selectedZone] ?? 'zona_a',
+                      zonaId: zonaIdPupuk[selectedZone] ?? 'zone_a',
                       jenisPupuk: f['name'] as String,
                       dosis: selectedDosis,
                     );
@@ -559,7 +559,7 @@ class _ControlScreenState extends State<ControlScreen> {
                                 Expanded(
                                   child: GestureDetector(
                                     onTap: () {
-                                      final zoneId = _zones[i]['id'] as String? ?? 'zona_a';
+                                      final zoneId = _zones[i]['id'] as String? ?? 'zone_a';
                                       final zoneName = _zones[i]['name'] as String;
                                       final durStr = _zones[i]['selectedDuration'] as String? ?? '15m';
                                       final durMinutes = _durasiKeMenit(durStr);
@@ -626,7 +626,7 @@ class _ControlScreenState extends State<ControlScreen> {
                                 Expanded(
                                   child: GestureDetector(
                                     onTap: () async {
-                                      final zoneId = _zones[i]['id'] as String? ?? 'zona_a';
+                                      final zoneId = _zones[i]['id'] as String? ?? 'zone_a';
                                       final zoneName = _zones[i]['name'] as String;
 
                                       final ok = await AktuatorService.matikanPompa(zoneId);
