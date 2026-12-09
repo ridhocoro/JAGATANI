@@ -1,3 +1,16 @@
+"""
+Pelatihan F-02 (keputusan irigasi) yang jujur.
+
+Perubahan dibanding versi sebelumnya:
+1. Tanpa kebocoran: fitur 'forecast_rain_6h' dihapus. Versi lama membuatnya dari
+   curah hujan AKTUAL masa depan, sehingga saat inferensi nilainya tidak setara.
+   Aturan hujan tetap dijaga oleh pengaman (pengaman.py, syarat #5).
+2. Label (ground truth) boleh memakai masa depan, tetapi fitur tidak.
+3. Pemilihan model hanya dengan validasi silang deret waktu pada 85% awal data.
+   Test set (15% akhir) dievaluasi SEKALI di akhir.
+4. Lipatan tanpa kejadian 'perlu' dibuang dari rata-rata, karena recall tidak terdefinisi.
+5. Data simulasi: hasil ini bukan bukti performa di lapangan.
+"""
 import os
 import json
 import joblib
@@ -5,169 +18,159 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import confusion_matrix
+from sklearn.metrics import precision_score, recall_score, f1_score, average_precision_score
+from sklearn.model_selection import TimeSeriesSplit
 
-from app.ml.fitur import extract_features, FEATURE_COLUMNS
-from app.data.preprocess import clean_sensor_data, split_data_time_based
-from app.ml.evaluasi import evaluate_classification
+from app.data.preprocess import clean_sensor_data
 
 MODEL_DIR = os.path.join(os.path.dirname(__file__), "model")
 MODEL_PATH = os.path.join(MODEL_DIR, "model_irigasi_f02.joblib")
 METRICS_PATH = os.path.join(MODEL_DIR, "metrics_f02.json")
 
+# Urutan fitur HARUS sama dengan inferensi di app/api/irigasi.py
+FEATURE_COLUMNS_F02 = [
+    "kelembaban_tanah",
+    "soil_h_lag3",
+    "soil_h_roll6",
+    "soil_h_diff3",
+    "suhu_udara",
+    "kelembaban_udara",
+    "hujan",
+    "hour_sin",
+    "hour_cos",
+]
+
+
+def bangun_fitur_f02(df_clean: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for _, g in df_clean.sort_values(["zona_id", "timestamp"]).groupby("zona_id"):
+        g = g.copy()
+        s = g["kelembaban_tanah"]
+        g["soil_h_lag3"] = s.shift(3)
+        g["soil_h_roll6"] = s.rolling(6, min_periods=1).mean()
+        g["soil_h_diff3"] = s - g["soil_h_lag3"]
+        hr = pd.to_datetime(g["timestamp"]).dt.hour
+        g["hour_sin"] = np.sin(2 * np.pi * hr / 24.0)
+        g["hour_cos"] = np.cos(2 * np.pi * hr / 24.0)
+        g["hujan"] = (g["hujan"] > 0).astype(int)
+
+        # Ground truth: kelembaban <30% atau turun <29.5% dalam 6 jam, DAN tidak hujan >=1 mm dalam 6 jam
+        fut_min = pd.concat([s.shift(-h) for h in range(1, 7)], axis=1).min(axis=1)
+        fut_rain = g["curah_hujan"].iloc[::-1].rolling(6, min_periods=1).sum().iloc[::-1].shift(-1).fillna(0.0)
+        g["target_irigasi"] = (((s < 30.0) | (fut_min < 29.5)) & (fut_rain < 1.0)).astype(int)
+        rows.append(g)
+    out = pd.concat(rows, ignore_index=True).dropna(subset=["soil_h_lag3", "target_irigasi"])
+    return out.sort_values("timestamp").reset_index(drop=True)
+
+
+def _metrik(y_true, y_pred, proba=None):
+    m = {
+        "precision": float(precision_score(y_true, y_pred, zero_division=0)),
+        "recall": float(recall_score(y_true, y_pred, zero_division=0)),
+        "f1": float(f1_score(y_true, y_pred, zero_division=0)),
+    }
+    if proba is not None and np.sum(y_true) > 0:
+        m["pr_auc"] = float(average_precision_score(y_true, proba))
+    return m
+
+
+def _kandidat():
+    return {
+        "logistic_regression": lambda: LogisticRegression(class_weight="balanced", max_iter=2000),
+        "random_forest_d4": lambda: RandomForestClassifier(
+            n_estimators=200, max_depth=4, min_samples_leaf=5,
+            class_weight="balanced_subsample", random_state=42, n_jobs=-1),
+        "random_forest_d6": lambda: RandomForestClassifier(
+            n_estimators=200, max_depth=6, min_samples_leaf=5,
+            class_weight="balanced_subsample", random_state=42, n_jobs=-1),
+    }
+
 
 def train_f02_models():
-    """
-    Pelatihan & Evaluasi Model F-02: Klasifikasi Keputusan Irigasi.
-    Melaporkan jumlah sampel tiap kelas (support), confusion matrix, dan perbandingan model objektif.
-    """
     os.makedirs(MODEL_DIR, exist_ok=True)
-    
-    print("[F-02] Membaca data dan ekstrak fitur...")
     df_clean, stats = clean_sensor_data()
-    df_feat = extract_features(df_clean)
-    
-    train_df, val_df, test_df = split_data_time_based(df_feat)
-    
-    X_train = train_df[FEATURE_COLUMNS].values
-    y_train = train_df["target_irigasi"].values
-    
-    X_val = val_df[FEATURE_COLUMNS].values
-    y_val = val_df["target_irigasi"].values
-    
-    X_test = test_df[FEATURE_COLUMNS].values
-    y_test = test_df["target_irigasi"].values
+    d = bangun_fitur_f02(df_clean)
 
-    # Hitung jumlah sampel tiap kelas
-    n_train_total = len(y_train)
-    n_train_pos = int(np.sum(y_train == 1))
-    n_train_neg = int(np.sum(y_train == 0))
+    X = d[FEATURE_COLUMNS_F02].values
+    y = d["target_irigasi"].values
+    n = len(d)
+    cut = int(n * 0.85)
+    X_dev, y_dev = X[:cut], y[:cut]
+    X_test, y_test = X[cut:], y[cut:]
 
-    n_test_total = len(y_test)
-    n_test_pos = int(np.sum(y_test == 1))
-    n_test_neg = int(np.sum(y_test == 0))
+    # 1. Validasi silang deret waktu pada data pengembangan (85% awal)
+    skor = {nama: [] for nama in _kandidat()}
+    lipatan_dipakai = 0
+    for tr, va in TimeSeriesSplit(n_splits=5).split(X_dev):
+        if y_dev[va].sum() == 0:
+            continue  # tidak ada kejadian 'perlu' di lipatan ini: recall tidak bermakna
+        lipatan_dipakai += 1
+        for nama, buat in _kandidat().items():
+            model = buat().fit(X_dev[tr], y_dev[tr])
+            proba = model.predict_proba(X_dev[va])[:, 1]
+            pred = (proba >= 0.5).astype(int)
+            skor[nama].append(_metrik(y_dev[va], pred, proba))
 
-    print(f"[F-02] Sampel Train: Total={n_train_total} (Kelas 0: {n_train_neg}, Kelas 1 [Perlu]: {n_train_pos} [{n_train_pos/n_train_total*100:.1f}%])")
-    print(f"[F-02] Sampel Test : Total={n_test_total} (Kelas 0: {n_test_neg}, Kelas 1 [Perlu]: {n_test_pos} [{n_test_pos/n_test_total*100:.1f}%])")
+    ringkas_cv = {}
+    for nama, daftar in skor.items():
+        ringkas_cv[nama] = {
+            m: {"rata": round(float(np.mean([r[m] for r in daftar])), 3),
+                "simpang_baku": round(float(np.std([r[m] for r in daftar])), 3)}
+            for m in ["precision", "recall", "f1", "pr_auc"]
+        }
 
-    # 1. Baseline Model: Aturan Ambang Sederhana (Siram jika kelembaban saat ini < 30%)
-    y_pred_baseline = (X_test[:, 0] < 30.0).astype(int)
-    eval_baseline = evaluate_classification(y_test, y_pred_baseline)
-    cm_base = confusion_matrix(y_test, y_pred_baseline)
-    print(f"[F-02] Baseline Ambang -> Recall: {eval_baseline['recall']}, Prec: {eval_baseline['precision']}, F1: {eval_baseline['f1']}")
-    print(f"[F-02] Confusion Matrix Baseline:\n{cm_base}")
+    # Model terpilih: PR-AUC rata-rata tertinggi (tidak bergantung pada ambang 0.5)
+    terpilih = max(ringkas_cv, key=lambda k: ringkas_cv[k]["pr_auc"]["rata"])
 
-    # 2. Logistic Regression (Class Weight Balanced)
-    print("[F-02] Melatih Logistic Regression...")
-    lr_clf = LogisticRegression(class_weight="balanced", max_iter=1000, random_state=42)
-    lr_clf.fit(X_train, y_train)
-    y_pred_lr = lr_clf.predict(X_test)
-    eval_lr = evaluate_classification(y_test, y_pred_lr)
-    cm_lr = confusion_matrix(y_test, y_pred_lr)
-    print(f"[F-02] Logistic Regression -> Recall: {eval_lr['recall']}, Prec: {eval_lr['precision']}, F1: {eval_lr['f1']}")
-    print(f"[F-02] Confusion Matrix Logistic Regression:\n{cm_lr}")
+    # 2. Latih ulang pada seluruh data pengembangan, evaluasi test SEKALI
+    model_final = _kandidat()[terpilih]().fit(X_dev, y_dev)
+    proba_test = model_final.predict_proba(X_test)[:, 1]
+    pred_test = (proba_test >= 0.5).astype(int)
+    metrik_test = _metrik(y_test, pred_test, proba_test)
+    metrik_test["jumlah_positif"] = int(y_test.sum())
+    metrik_test["jumlah_sampel"] = int(len(y_test))
 
-    # 3. Random Forest Classifier (Class Weight Balanced)
-    print("[F-02] Melatih Random Forest Classifier...")
-    rf_clf = RandomForestClassifier(
-        n_estimators=100,
-        max_depth=8,
-        min_samples_split=4,
-        class_weight="balanced",
-        random_state=42,
-        n_jobs=-1
-    )
-    rf_clf.fit(X_train, y_train)
-    y_pred_rf = rf_clf.predict(X_test)
-    eval_rf = evaluate_classification(y_test, y_pred_rf)
-    cm_rf = confusion_matrix(y_test, y_pred_rf)
-    print(f"[F-02] Random Forest Clf   -> Recall: {eval_rf['recall']}, Prec: {eval_rf['precision']}, F1: {eval_rf['f1']}")
-    print(f"[F-02] Confusion Matrix Random Forest:\n{cm_rf}")
+    # Baseline aturan: kelembaban saat ini < 30% (tanpa masa depan)
+    pred_base = (X_test[:, 0] < 30.0).astype(int)
+    baseline_test = _metrik(y_test, pred_base)
 
-    # Pemilihan model terbaik: Utamakan Recall pada kelas 1
-    if eval_lr["recall"] >= eval_rf["recall"] and eval_lr["f1"] >= eval_rf["f1"]:
-        winning_model = lr_clf
-        winning_name = "logistic_regression"
-        winning_eval = eval_lr
-        winning_cm = cm_lr
-        alasan = (
-            f"Logistic Regression (balanced) dipilih sebagai model utama karena mencapai Recall tertinggi ({eval_lr['recall']}) "
-            f"dan F1-score tertinggi ({eval_lr['f1']}) pada set uji, meminimalkan risiko False Negative (tanaman kekurangan air). "
-            "Bobot koefisien logistik juga memberikan transparansi penuh untuk audit pakar agronomi."
-        )
-    else:
-        winning_model = rf_clf
-        winning_name = "random_forest_classifier"
-        winning_eval = eval_rf
-        winning_cm = cm_rf
-        alasan = (
-            f"Random Forest Classifier (balanced) dipilih karena mencapai Recall tertinggi ({eval_rf['recall']}) "
-            f"dan F1-score ({eval_rf['f1']}) pada set uji."
-        )
+    joblib.dump(model_final, MODEL_PATH)
 
-    # Bobot fitur penting untuk Explainability
-    if hasattr(winning_model, "coef_"):
-        coef_dict = dict(zip(FEATURE_COLUMNS, [round(float(abs(v)), 4) for v in winning_model.coef_[0]]))
-        sorted_features = sorted(coef_dict.items(), key=lambda x: x[1], reverse=True)
-        top_features = dict(sorted_features[:5])
-    else:
-        fi_dict = dict(zip(FEATURE_COLUMNS, [round(float(v), 4) for v in winning_model.feature_importances_]))
-        sorted_features = sorted(fi_dict.items(), key=lambda x: x[1], reverse=True)
-        top_features = dict(sorted_features[:5])
-
-    joblib.dump(winning_model, MODEL_PATH)
-    print(f"[F-02] Model terbaik ({winning_name}) disimpan ke {MODEL_PATH}")
-
-    metrics_summary = {
+    ringkasan = {
         "fitur_id": "F-02",
         "nama_fitur": "Klasifikasi keputusan irigasi (perlu / tidak perlu)",
         "tanggal_latih": str(pd.Timestamp.now()),
-        "distribusi_sampel": {
-            "train": {
-                "total": n_train_total,
-                "kelas_0_tidak_perlu": n_train_neg,
-                "kelas_1_perlu": n_train_pos,
-                "persen_kelas_1": round(n_train_pos / n_train_total * 100, 2)
-            },
-            "test": {
-                "total": n_test_total,
-                "kelas_0_tidak_perlu": n_test_neg,
-                "kelas_1_perlu": n_test_pos,
-                "persen_kelas_1": round(n_test_pos / n_test_total * 100, 2)
-            }
+        "jenis_data": "SIMULASI (generator.py), 3 zona x 60 hari; bukan data lapangan",
+        "catatan_jujur": (
+            "Jumlah kejadian 'perlu' sangat sedikit, sehingga metrik sangat bervariasi. "
+            "Fitur hujan masa depan tidak dipakai agar tidak ada kebocoran."
+        ),
+        "fitur": FEATURE_COLUMNS_F02,
+        "jumlah_sampel": {"total": int(n), "pengembangan": int(cut), "test": int(n - cut),
+                          "positif_total": int(y.sum())},
+        "validasi_silang_deret_waktu": {
+            "jumlah_lipatan_dipakai": lipatan_dipakai,
+            "hasil": ringkas_cv,
         },
-        "perbandingan_model": {
-            "baseline_aturan_ambang": {
-                **eval_baseline,
-                "tp": int(cm_base[1, 1]), "fn": int(cm_base[1, 0]),
-                "tn": int(cm_base[0, 0]), "fp": int(cm_base[0, 1])
-            },
-            "logistic_regression": {
-                **eval_lr,
-                "tp": int(cm_lr[1, 1]), "fn": int(cm_lr[1, 0]),
-                "tn": int(cm_lr[0, 0]), "fp": int(cm_lr[0, 1])
-            },
-            "random_forest_classifier": {
-                **eval_rf,
-                "tp": int(cm_rf[1, 1]), "fn": int(cm_rf[1, 0]),
-                "tn": int(cm_rf[0, 0]), "fp": int(cm_rf[0, 1])
-            }
-        },
-        "model_terpilih": winning_name,
-        "alasan_pemilihan": alasan,
-        "top_fitur_explainability": top_features,
-        "kriteria_produk": {
-            "target_recall_perlu": ">= 0.85",
-            "hasil_recall_tercapai": winning_eval["recall"],
-            "status_kriteria": "LOLOS" if winning_eval["recall"] >= 0.85 else "PERLU ITERASI"
-        }
+        "model_terpilih": terpilih,
+        "test_sekali": {"model": metrik_test},
+        "baseline_aturan_ambang_test": baseline_test,
+        "alasan_pemilihan": (
+            f"{terpilih} dipilih karena PR-AUC rata-rata tertinggi pada validasi silang deret waktu. "
+            "Test set hanya dipakai sekali untuk laporan akhir."
+        ),
+        "top_fitur_explainability": {},
     }
+    if hasattr(model_final, "feature_importances_"):
+        imp = dict(zip(FEATURE_COLUMNS_F02, model_final.feature_importances_))
+        ringkasan["top_fitur_explainability"] = {
+            k: round(float(v), 4) for k, v in sorted(imp.items(), key=lambda x: -x[1])[:5]}
 
     with open(METRICS_PATH, "w") as f:
-        json.dump(metrics_summary, f, indent=2)
-    print(f"[F-02] Laporan metrik disimpan ke {METRICS_PATH}")
+        json.dump(ringkasan, f, indent=2, ensure_ascii=False)
 
-    return winning_model, metrics_summary
+    print(json.dumps(ringkasan, indent=2, ensure_ascii=False))
+    return model_final, ringkasan
 
 
 if __name__ == "__main__":

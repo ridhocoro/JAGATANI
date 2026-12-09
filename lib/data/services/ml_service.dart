@@ -6,6 +6,8 @@ class MlService {
   // IP Server FastAPI di jaringan lokal Wi-Fi agar bisa diakses langsung dari HP fisik
   static String baseUrl = 'https://jagatani-production.up.railway.app';
   static const Duration requestTimeout = Duration(seconds: 4);
+  // F-02 menunggu cuaca Open-Meteo (maks 6 detik) + model, jadi butuh waktu lebih lama
+  static const Duration f02Timeout = Duration(seconds: 12);
 
   /// Mengubah alamat server backend secara dinamis dari aplikasi
   static void setBaseUrl(String newUrl) {
@@ -75,7 +77,7 @@ class MlService {
             headers: {'Content-Type': 'application/json'},
             body: json.encode(body),
           )
-          .timeout(requestTimeout);
+          .timeout(f02Timeout);
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);

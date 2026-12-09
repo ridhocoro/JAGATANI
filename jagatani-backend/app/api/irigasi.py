@@ -99,6 +99,8 @@ def post_keputusan_irigasi(req: IrigasiRequest) -> Dict[str, Any]:
         timestamp=last_dt
     )
 
+    # Model dilatih tanpa forecast_rain_6h (indeks 7) agar tidak ada kebocoran data
+    feat_vec = np.delete(feat_vec, 7, axis=1)
     probs = model.predict_proba(feat_vec)[0]
     prob_tidak = float(probs[0])
     prob_perlu = float(probs[1]) if len(probs) > 1 else 0.0

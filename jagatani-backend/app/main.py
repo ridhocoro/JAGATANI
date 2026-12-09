@@ -9,6 +9,7 @@ from app.api.pemupukan import router as pemupukan_router
 from app.api.aktuator import router as aktuator_router
 from app.db.model_aktuator import init_aktuator_db
 from app.data.ingest import start_mqtt_listener_background
+from app.jadwal.penjadwal import mulai_penjadwal_background
 
 app = FastAPI(
     title="JagaTani AI & Decision Backend",
@@ -38,6 +39,8 @@ def on_startup():
     init_aktuator_db()
     # Mulai mendengarkan data sensor dari MQTT
     start_mqtt_listener_background()
+    # Penjadwal mode otomatis: evaluasi tiap 15 menit
+    mulai_penjadwal_background(interval_detik=900)
 
 
 @app.get("/")

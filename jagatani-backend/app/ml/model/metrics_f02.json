@@ -1,65 +1,107 @@
 {
   "fitur_id": "F-02",
   "nama_fitur": "Klasifikasi keputusan irigasi (perlu / tidak perlu)",
-  "tanggal_latih": "2026-12-06 16:56:49.888414",
-  "distribusi_sampel": {
-    "train": {
-      "total": 2967,
-      "kelas_0_tidak_perlu": 2943,
-      "kelas_1_perlu": 24,
-      "persen_kelas_1": 0.81
-    },
-    "test": {
-      "total": 636,
-      "kelas_0_tidak_perlu": 624,
-      "kelas_1_perlu": 12,
-      "persen_kelas_1": 1.89
+  "tanggal_latih": "2026-12-10 00:11:29.822073",
+  "jenis_data": "SIMULASI (generator.py), 3 zona x 60 hari; bukan data lapangan",
+  "catatan_jujur": "Jumlah kejadian 'perlu' sangat sedikit, sehingga metrik sangat bervariasi. Fitur hujan masa depan tidak dipakai agar tidak ada kebocoran.",
+  "fitur": [
+    "kelembaban_tanah",
+    "soil_h_lag3",
+    "soil_h_roll6",
+    "soil_h_diff3",
+    "suhu_udara",
+    "kelembaban_udara",
+    "hujan",
+    "hour_sin",
+    "hour_cos"
+  ],
+  "jumlah_sampel": {
+    "total": 4311,
+    "pengembangan": 3664,
+    "test": 647,
+    "positif_total": 46
+  },
+  "validasi_silang_deret_waktu": {
+    "jumlah_lipatan_dipakai": 2,
+    "hasil": {
+      "logistic_regression": {
+        "precision": {
+          "rata": 0.483,
+          "simpang_baku": 0.062
+        },
+        "recall": {
+          "rata": 0.833,
+          "simpang_baku": 0.167
+        },
+        "f1": {
+          "rata": 0.596,
+          "simpang_baku": 0.004
+        },
+        "pr_auc": {
+          "rata": 0.761,
+          "simpang_baku": 0.083
+        }
+      },
+      "random_forest_d4": {
+        "precision": {
+          "rata": 0.721,
+          "simpang_baku": 0.006
+        },
+        "recall": {
+          "rata": 0.917,
+          "simpang_baku": 0.083
+        },
+        "f1": {
+          "rata": 0.806,
+          "simpang_baku": 0.036
+        },
+        "pr_auc": {
+          "rata": 0.862,
+          "simpang_baku": 0.138
+        }
+      },
+      "random_forest_d6": {
+        "precision": {
+          "rata": 0.721,
+          "simpang_baku": 0.006
+        },
+        "recall": {
+          "rata": 0.917,
+          "simpang_baku": 0.083
+        },
+        "f1": {
+          "rata": 0.806,
+          "simpang_baku": 0.036
+        },
+        "pr_auc": {
+          "rata": 0.861,
+          "simpang_baku": 0.139
+        }
+      }
     }
   },
-  "perbandingan_model": {
-    "baseline_aturan_ambang": {
+  "model_terpilih": "random_forest_d4",
+  "test_sekali": {
+    "model": {
       "precision": 1.0,
-      "recall": 0.667,
-      "f1": 0.8,
-      "accuracy": 0.994,
-      "tp": 8,
-      "fn": 4,
-      "tn": 624,
-      "fp": 0
-    },
-    "logistic_regression": {
-      "precision": 0.857,
-      "recall": 1.0,
-      "f1": 0.923,
-      "accuracy": 0.997,
-      "tp": 12,
-      "fn": 0,
-      "tn": 622,
-      "fp": 2
-    },
-    "random_forest_classifier": {
-      "precision": 1.0,
-      "recall": 0.917,
-      "f1": 0.957,
-      "accuracy": 0.998,
-      "tp": 11,
-      "fn": 1,
-      "tn": 624,
-      "fp": 0
+      "recall": 0.9166666666666666,
+      "f1": 0.9565217391304348,
+      "pr_auc": 1.0,
+      "jumlah_positif": 12,
+      "jumlah_sampel": 647
     }
   },
-  "model_terpilih": "random_forest_classifier",
-  "alasan_pemilihan": "Random Forest Classifier (balanced) dipilih karena mencapai Recall tertinggi (0.917) dan F1-score (0.957) pada set uji.",
+  "baseline_aturan_ambang_test": {
+    "precision": 1.0,
+    "recall": 0.6666666666666666,
+    "f1": 0.8
+  },
+  "alasan_pemilihan": "random_forest_d4 dipilih karena PR-AUC rata-rata tertinggi pada validasi silang deret waktu. Test set hanya dipakai sekali untuk laporan akhir.",
   "top_fitur_explainability": {
-    "kelembaban_tanah": 0.4162,
-    "soil_h_roll6": 0.2856,
-    "soil_h_lag3": 0.2455,
-    "forecast_rain_6h": 0.0297,
-    "soil_h_diff3": 0.008
-  },
-  "kriteria_produk": {
-    "target_recall_perlu": ">= 0.85",
-    "hasil_recall_tercapai": 0.917,
-    "status_kriteria": "LOLOS"
+    "kelembaban_tanah": 0.4008,
+    "soil_h_roll6": 0.3435,
+    "soil_h_lag3": 0.2236,
+    "kelembaban_udara": 0.0085,
+    "soil_h_diff3": 0.0083
   }
 }

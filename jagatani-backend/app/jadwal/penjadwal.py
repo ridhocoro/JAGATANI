@@ -51,18 +51,21 @@ def proses_evaluasi_zona(zona_id: str) -> Dict[str, Any]:
     soil_current = float(latest["kelembaban_tanah"])
     hujan_aktual = int(latest.get("hujan", 0))
 
-    # Logika keputusan F-02
+    # Prakiraan hujan 6 jam untuk pengaman (syarat #5)
     weather = fetch_forecast_24h()
     rain_6h = float(weather.get("total_hujan_6jam", 0.0))
 
-    if soil_current < 30.0 and rain_6h < 1.0 and hujan_aktual == 0:
-        keputusan_f02 = "perlu"
-        confidence_f02 = 0.95
-        alasan_f02 = f"Kelembaban tanah rendah ({soil_current:.1f}%) dan tidak ada hujan."
-    else:
-        keputusan_f02 = "tidak_perlu"
-        confidence_f02 = 0.90
-        alasan_f02 = f"Kelembaban tanah mencukupi ({soil_current:.1f}%) atau ada hujan."
+    # Keputusan F-02 dari model Random Forest (sama dengan endpoint /keputusan/irigasi)
+    from app.api.irigasi import post_keputusan_irigasi, IrigasiRequest
+    from fastapi import HTTPException
+    try:
+        hasil_f02 = post_keputusan_irigasi(IrigasiRequest(zona_id=zona_id))
+        keputusan_f02 = str(hasil_f02.get("keputusan", "tidak_tersedia"))
+        confidence_f02 = float(hasil_f02.get("confidence", 0.0))
+        alasan_f02 = str(hasil_f02.get("alasan", ""))
+    except HTTPException as e:
+        keputusan_f02, confidence_f02 = "tidak_tersedia", 0.0
+        alasan_f02 = f"Model F-02 tidak tersedia: {e.detail}"
 
     if mode == "semi_otomatis":
         # Mode semi-otomatis: hanya buat rekomendasi status 'diminta' jika F-02 perlu
