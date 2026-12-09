@@ -8,6 +8,7 @@ Bertanggung jawab untuk:
 import os
 import json
 import uuid
+import ssl
 import datetime
 from typing import Dict, Any, Optional
 import paho.mqtt.client as mqtt
@@ -26,12 +27,19 @@ from app.data.cuaca import fetch_forecast_24h
 
 MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.hivemq.com")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
+MQTT_USERNAME = os.getenv("MQTT_USERNAME", "")
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD", "")
+MQTT_USE_TLS = os.getenv("MQTT_USE_TLS", "false").lower() == "true"
 
 
 def publish_mqtt_command(topic: str, payload: Dict[str, Any]) -> bool:
-    """Mengirimkan payload JSON ke topik MQTT dengan graceful handling jika broker offline."""
+    """Mengirim payload JSON ke topik MQTT. Mendukung TLS dan login (HiveMQ Cloud)."""
     try:
         client = mqtt.Client()
+        if MQTT_USERNAME:
+            client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
+        if MQTT_USE_TLS:
+            client.tls_set(cert_reqs=ssl.CERT_REQUIRED)
         client.connect(MQTT_BROKER, MQTT_PORT, keepalive=10)
         client.publish(topic, json.dumps(payload), qos=1)
         client.disconnect()
