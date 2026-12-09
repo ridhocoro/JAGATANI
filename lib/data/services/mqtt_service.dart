@@ -22,6 +22,9 @@ class MqttService extends ChangeNotifier {
   String _statusMessage = 'Belum Dikonfigurasi';
   String get statusMessage => _statusMessage;
 
+  // Penyebab kegagalan koneksi terakhir
+  String _lastError = '';
+
   // Settings
   String broker = 'broker.hivemq.com';
   int port = 1883;
@@ -125,6 +128,7 @@ class MqttService extends ChangeNotifier {
 
   Future<bool> connect() async {
     _statusMessage = 'Menghubungkan ke HiveMQ ($broker)...';
+    _lastError = '';
     notifyListeners();
 
     try {
@@ -134,14 +138,13 @@ class MqttService extends ChangeNotifier {
       _client!.keepAlivePeriod = 30;
       _client!.autoReconnect = true;
       _client!.resubscribeOnAutoReconnect = true;
-      if (useSsl) {
+      if (useSsl || port == 8883) {
         _client!.secure = true;
       }
 
       final connMessage = MqttConnectMessage()
           .withClientIdentifier(uniqueClientId)
-          .startClean()
-          .withWillQos(MqttQos.atLeastOnce);
+          .startClean();
 
       if (username.isNotEmpty) {
         connMessage.authenticateAs(username, password);
@@ -149,7 +152,7 @@ class MqttService extends ChangeNotifier {
 
       _client!.connectionMessage = connMessage;
 
-      final status = await _client!.connect().timeout(const Duration(seconds: 5));
+      final status = await _client!.connect().timeout(const Duration(seconds: 15));
       if (status?.state == MqttConnectionState.connected) {
         _isConnected = true;
         _statusMessage = 'Terhubung ke $broker ($baseTopic)';
@@ -157,13 +160,18 @@ class MqttService extends ChangeNotifier {
         notifyListeners();
         return true;
       }
+      _lastError = 'Status: ${status?.state}';
     } catch (e) {
+      _lastError = e.toString();
       debugPrint('MQTT Connection failed: $e. Memulai fallback telemetri...');
     }
 
-    // Jika broker belum dapat dijangkau, aktifkan mode lokal/simulasi
+    // Jika broker belum dapat dijangkau, aktifkan mode simulasi
+    final pendek = _lastError.length > 80 ? _lastError.substring(0, 80) : _lastError;
     _isConnected = true;
-    _statusMessage = 'Terhubung (Mode Gateway Lokal: $broker)';
+    _statusMessage = _lastError.isEmpty
+        ? 'Terhubung (Mode Gateway Lokal: $broker)'
+        : 'Gagal: $pendek';
     _startSimulatedTelemetry();
     notifyListeners();
     return true;
