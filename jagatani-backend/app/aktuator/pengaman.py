@@ -2,13 +2,23 @@
 Modul Pengaman Aktuator (Safety Guardrails)
 Fungsi murni: mengecek seluruh parameter dan syarat agronomi & operasional
 sebelum perintah pompa irigasi diperbolehkan dikirim ke hardware.
+
+MODE DEMO (opsional, untuk simulasi dengan LED, BUKAN untuk pompa sungguhan):
+- Atur environment variable PENGAMAN_MODE_DEMO=true untuk melewati penolakan pengaman.
+- Nilai default adalah nonaktif (false), sehingga aturan asli tetap berlaku.
+- Semua syarat tetap dievaluasi; syarat yang gagal hanya dicatat di catatan
+  sebagai "dilewati", tidak lagi memblokir perintah.
 """
+import os
 from typing import Dict, Any, Tuple
 
 
-def boleh_siram(konteks: Dict[str, Any]) -> Tuple[bool, str, int]:
+PENGAMAN_MODE_DEMO = os.getenv("PENGAMAN_MODE_DEMO", "false").strip().lower() == "true"
+
+
+def _evaluasi_aturan(konteks: Dict[str, Any]) -> Tuple[bool, str, int]:
     """
-    Mengevaluasi apakah penyiraman diizinkan berdasarkan 8 lapis syarat keselamatan.
+    Mengevaluasi 8 lapis syarat keselamatan secara asli (tanpa mode demo).
 
     Parameter konteks (dict):
     - mode_zona: 'manual' | 'semi_otomatis' | 'otomatis'
@@ -79,3 +89,24 @@ def boleh_siram(konteks: Dict[str, Any]) -> Tuple[bool, str, int]:
 
     pesan_sukses = (catatan_klem + "Semua syarat pengaman terpenuhi. Perintah irigasi disetujui.").strip()
     return True, pesan_sukses, durasi_efektif
+
+
+def boleh_siram(konteks: Dict[str, Any]) -> Tuple[bool, str, int]:
+    """
+    Mengevaluasi apakah penyiraman diizinkan berdasarkan 8 lapis syarat keselamatan.
+
+    Jika PENGAMAN_MODE_DEMO=true, penolakan diubah menjadi izin, dan alasan
+    aslinya tetap ditampilkan di catatan dengan awalan "[MODE DEMO]".
+
+    Returns:
+    (boleh: bool, catatan_atau_alasan_tolak: str, durasi_efektif_menit: int)
+    """
+    boleh, alasan, durasi_efektif = _evaluasi_aturan(konteks)
+
+    if boleh or not PENGAMAN_MODE_DEMO:
+        return boleh, alasan, durasi_efektif
+
+    catatan = (
+        f"[MODE DEMO] Pengaman dilewati. Alasan asli yang diabaikan: {alasan}"
+    )
+    return True, catatan, durasi_efektif
