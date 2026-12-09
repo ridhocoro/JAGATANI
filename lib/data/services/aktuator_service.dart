@@ -7,8 +7,10 @@ import 'package:jaga_tani/data/services/notification_service.dart';
 class AktuatorService {
   static String get baseUrl => MlService.baseUrl;
   static const Duration requestTimeout = Duration(seconds: 4);
+  // Trigger dan matikan menunggu fetch cuaca dan konfirmasi broker di backend
+  static const Duration triggerTimeout = Duration(seconds: 10);
 
-  // Riwayat aksi lokal (offline-first persistence)
+  // Riwayat aksi lokal (offline-first)
   static final List<AksiAktuatorModel> _localRiwayat = [];
 
   /// Membaca mode kontrol zona (manual, semi_otomatis, otomatis)
@@ -41,11 +43,11 @@ class AktuatorService {
     }
   }
 
-  /// Meminta aktivasi pompa irigasi (melewati pengaman)
+  /// Meminta aktivasi pompa irigasi (melewati pengaman di backend)
   static Future<HasilTriggerPompa> triggerPompa({
     required String zonaId,
     int durasiMenit = 15,
-    String sumber = 'semi_otomatis',
+    String sumber = 'manual',
   }) async {
     final url = Uri.parse('$baseUrl/aktuator/pompa');
     final body = json.encode({
@@ -57,14 +59,16 @@ class AktuatorService {
     try {
       final response = await http
           .post(url, headers: {'Content-Type': 'application/json'}, body: body)
-          .timeout(requestTimeout);
-      final data = json.decode(response.body);
+          .timeout(triggerTimeout);
+      final data = json.decode(response.body) as Map<String, dynamic>;
       final hasil = HasilTriggerPompa.fromJson(data);
+      final mqttOk = data['mqtt_published'] == true;
 
-      if (hasil.perintahDikirim) {
+      if (hasil.perintahDikirim && mqttOk) {
+        // Gunakan durasi efektif dari backend, bukan yang diminta petani
         NotificationService().showPhoneNotification(
           title: '🚿 Pompa Irigasi Beroperasi',
-          body: 'Penyiraman $zonaId dimulai selama $durasiMenit menit dengan pengaman otomatis.',
+          body: 'Penyiraman $zonaId dimulai selama ${hasil.durasiMenit} menit.',
           category: NotificationCategory.actuator,
         );
       } else if (hasil.status == 'ditolak_pengaman') {
@@ -73,22 +77,28 @@ class AktuatorService {
           body: hasil.alasanTolak ?? 'Pengaman mendeteksi kondisi belum aman untuk irigasi.',
           category: NotificationCategory.critical,
         );
+      } else {
+        NotificationService().showPhoneNotification(
+          title: '⚠️ Perintah Belum Sampai',
+          body: hasil.alasanTolak ?? 'Perintah tidak sampai ke perangkat. Coba lagi.',
+          category: NotificationCategory.critical,
+        );
       }
 
       return hasil;
     } catch (e) {
       return HasilTriggerPompa(
-        status: 'ditolak_pengaman',
+        status: 'gagal',
         idAksi: '',
         zonaId: zonaId,
         durasiMenit: durasiMenit,
-        alasanTolak: 'Tidak dapat menghubungi server backend: $e',
+        alasanTolak: 'Tidak dapat menghubungi server backend.',
         perintahDikirim: false,
       );
     }
   }
 
-  /// Emergency Stop: Matikan pompa segera
+  /// Emergency Stop. Mengembalikan true hanya jika perintah benar-benar sampai ke broker.
   static Future<bool> matikanPompa(String zonaId) async {
     final url = Uri.parse('$baseUrl/aktuator/pompa/matikan');
     final body = json.encode({
@@ -98,15 +108,19 @@ class AktuatorService {
     try {
       final response = await http
           .post(url, headers: {'Content-Type': 'application/json'}, body: body)
-          .timeout(requestTimeout);
-      final ok = response.statusCode == 200;
-      if (ok) {
-        NotificationService().showPhoneNotification(
-          title: '⏹️ Pompa Dimatikan',
-          body: 'Pompa irigasi $zonaId berhasil dimatikan secara manual.',
-          category: NotificationCategory.actuator,
-        );
-      }
+          .timeout(triggerTimeout);
+      if (response.statusCode != 200) return false;
+
+      final data = json.decode(response.body) as Map<String, dynamic>;
+      final ok = data['mqtt_published'] == true;
+
+      NotificationService().showPhoneNotification(
+        title: ok ? '⏹️ Pompa Dimatikan' : '⚠️ Matikan Gagal',
+        body: ok
+            ? 'Pompa irigasi $zonaId berhasil dimatikan.'
+            : 'Perintah matikan ke $zonaId belum sampai. Coba lagi.',
+        category: NotificationCategory.actuator,
+      );
       return ok;
     } catch (_) {
       return false;
@@ -172,17 +186,15 @@ class AktuatorService {
           : 'Aplikasi Mandiri Petani',
     );
 
-    // Simpan ke riwayat lokal terlebih dahulu (Offline-First)
+    // Simpan ke riwayat lokal terlebih dahulu (offline-first)
     _localRiwayat.insert(0, entry);
 
-    // Kirim notifikasi ponsel
     NotificationService().showPhoneNotification(
       title: '🌾 Pemupukan Berhasil Dicatat',
       body: 'Pemberian $jenisPupuk ($dosis) pada $zonaId berhasil disimpan.',
       category: NotificationCategory.ai,
     );
 
-    // Sinkronisasi ke server jika online
     final url = Uri.parse('$baseUrl/pemupukan/catat');
     final body = json.encode({
       'zona_id': zonaId,
@@ -197,7 +209,7 @@ class AktuatorService {
           .post(url, headers: {'Content-Type': 'application/json'}, body: body)
           .timeout(requestTimeout);
     } catch (_) {
-      // Offline fallback: tetap sukses karena sudah tersimpan secara lokal
+      // Offline: tetap sukses karena sudah tersimpan lokal
     }
 
     return true;

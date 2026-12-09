@@ -21,6 +21,8 @@ DB_PATH = os.path.join(BASE_DIR, "data", "jagatani.db")
 _model_f01 = None
 _metrics_f01 = None
 
+FORMAT_WAKTU = "%Y-%m-%d %H:%M:%S"
+
 
 def get_model():
     global _model_f01, _metrics_f01
@@ -33,20 +35,66 @@ def get_model():
 
 
 def get_latest_zone_sensors(zona_id: str, limit_hours: int = 24) -> pd.DataFrame:
+    """
+    Data sensor zona dalam `limit_hours` jam terakhir, dihitung mundur dari
+    timestamp data terbaru zona tersebut (bukan dari jam sekarang). Dengan begitu
+    data lama tetap bisa dipakai untuk simulasi. Diurutkan naik berdasarkan waktu.
+    """
     if not os.path.exists(DB_PATH):
         return pd.DataFrame()
     conn = sqlite3.connect(DB_PATH)
-    query = """
-        SELECT * FROM sensor_logs 
-        WHERE zona_id = ? 
-        ORDER BY timestamp DESC 
-        LIMIT ?
-    """
-    df = pd.read_sql_query(query, conn, params=(zona_id, limit_hours))
-    conn.close()
-    if not df.empty:
-        df = df.sort_values(by="timestamp").reset_index(drop=True)
+    try:
+        row = conn.execute(
+            "SELECT MAX(timestamp) FROM sensor_logs WHERE zona_id = ?", (zona_id,)
+        ).fetchone()
+        if not row or row[0] is None:
+            return pd.DataFrame()
+        anchor = datetime.datetime.strptime(row[0], FORMAT_WAKTU)
+        cutoff = (anchor - datetime.timedelta(hours=limit_hours)).strftime(FORMAT_WAKTU)
+        df = pd.read_sql_query(
+            """
+            SELECT * FROM sensor_logs
+            WHERE zona_id = ? AND timestamp >= ?
+            ORDER BY timestamp ASC
+            """,
+            conn,
+            params=(zona_id, cutoff),
+        )
+    except sqlite3.OperationalError:
+        # Tabel belum ada
+        return pd.DataFrame()
+    finally:
+        conn.close()
     return df
+
+
+def get_sensor_terakhir(zona_id: str) -> Optional[Dict[str, Any]]:
+    """Baris sensor terakhir untuk zona, tanpa batas waktu. None jika belum ada data."""
+    if not os.path.exists(DB_PATH):
+        return None
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            "SELECT * FROM sensor_logs WHERE zona_id = ? ORDER BY timestamp DESC LIMIT 1",
+            (zona_id,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        row = None
+    finally:
+        conn.close()
+    return dict(row) if row else None
+
+
+def ringkas_per_jam(df: pd.DataFrame) -> pd.Series:
+    """Rata-rata kelembapan tanah per jam. Jam tanpa data dibuang."""
+    if df.empty:
+        return pd.Series(dtype=float)
+    serie = (
+        df.assign(timestamp=pd.to_datetime(df["timestamp"]))
+        .set_index("timestamp")["kelembaban_tanah"]
+    )
+    return serie.resample("1h").mean().dropna()
 
 
 @router.get("/prediksi/kelembaban")
@@ -65,7 +113,8 @@ def get_prediksi_kelembaban(
         raise HTTPException(status_code=500, detail="Model F-01 belum dilatih atau tidak ditemukan.")
 
     df_hist = get_latest_zone_sensors(zona, limit_hours=24)
-    if df_hist.empty or len(df_hist) < 3:
+    hourly = ringkas_per_jam(df_hist)
+    if hourly.empty or len(hourly) < 3:
         return {
             "status": "data_belum_cukup",
             "zona_id": zona,
@@ -76,7 +125,7 @@ def get_prediksi_kelembaban(
     latest_row = df_hist.iloc[-1]
     last_timestamp_str = str(latest_row["timestamp"])
     last_dt = pd.to_datetime(last_timestamp_str)
-    
+
     # Cek kebaruan data (stale check)
     current_wall_time = pd.Timestamp.now()
     selisih_jam = (current_wall_time - last_dt).total_seconds() / 3600.0
@@ -88,7 +137,7 @@ def get_prediksi_kelembaban(
     prakiraan_cuaca_jam = weather_data.get("prakiraan_per_jam", [])
 
     soil_current = float(latest_row["kelembaban_tanah"])
-    # Suhu & kelembaban udara diambil dari Open-Meteo (karena hardware hanya memiliki sensor tanah & hujan)
+    # Suhu & kelembaban udara diambil dari Open-Meteo (hardware hanya memiliki sensor tanah & hujan)
     if prakiraan_cuaca_jam:
         temp_current = float(prakiraan_cuaca_jam[0].get("suhu", latest_row["suhu_udara"]))
         hum_current = float(prakiraan_cuaca_jam[0].get("kelembaban_udara", latest_row["kelembaban_udara"]))
@@ -97,7 +146,8 @@ def get_prediksi_kelembaban(
         hum_current = float(latest_row["kelembaban_udara"])
     rain_current = float(latest_row["curah_hujan"]) if "curah_hujan" in latest_row else 0.0
 
-    history_soil = df_hist["kelembaban_tanah"].tolist()
+    # Model membutuhkan 24 nilai kelembapan per jam, urut waktu
+    history_soil = hourly.tail(24).tolist()
     while len(history_soil) < 24:
         history_soil.insert(0, history_soil[0])
 
@@ -126,11 +176,11 @@ def get_prediksi_kelembaban(
         val = max(10.0, min(95.0, val))
         lower_bound = max(0.0, round(val - rmse, 2))
         upper_bound = min(100.0, round(val + rmse, 2))
-        
+
         # Waktu prediksi berlanjut runtut dari timestamp terakhir (t + h)
         waktu_jam = (last_dt + pd.Timedelta(hours=h)).strftime("%Y-%m-%d %H:00")
         hujan_jam = prakiraan_cuaca_jam[h - 1]["curah_hujan"] if (h - 1) < len(prakiraan_cuaca_jam) else 0.0
-        
+
         forecast_points.append({
             "jam_ke": h,
             "waktu": waktu_jam,

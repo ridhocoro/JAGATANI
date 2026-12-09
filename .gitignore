@@ -48,3 +48,7 @@ app.*.map.json
 # APK and App Bundle
 *.apk
 *.aab
+**/secrets.h
+.env
+.env.local
+.env.*.local

@@ -8,10 +8,16 @@ from typing import Dict, Any, Optional
 
 import requests
 
+from app.aktuator.status import on_mqtt_status_message
+
 DB_PATH = os.path.join(os.path.dirname(__file__), "jagatani.db")
 LAT = float(os.getenv("DEFAULT_LAT", "-6.5971"))
 LNG = float(os.getenv("DEFAULT_LNG", "106.8060"))
 MIN_INTERVAL_DETIK = 60  # simpan maksimal 1 data per zona per menit
+
+TOPIC_SENSOR = os.getenv("MQTT_SENSOR_TOPIC", "jagatani/sensor/#")
+TOPIC_STATUS = "jagatani/aktuator/status/#"
+PREFIX_STATUS = "jagatani/aktuator/status/"
 
 _last_saved: Dict[str, float] = {}
 
@@ -122,7 +128,7 @@ def save_sensor_reading(data: Dict[str, Any]) -> Optional[int]:
 
 
 def _run_listener():
-    """Berlangganan MQTT (HiveMQ) dan menyimpan data sensor. Berjalan di thread terpisah."""
+    """Berlangganan MQTT (HiveMQ): data sensor dan status pompa dari ESP32."""
     import paho.mqtt.client as mqtt
 
     broker = os.getenv("MQTT_BROKER", "broker.hivemq.com")
@@ -130,13 +136,20 @@ def _run_listener():
     username = os.getenv("MQTT_USERNAME", "")
     password = os.getenv("MQTT_PASSWORD", "")
     use_tls = os.getenv("MQTT_USE_TLS", "false").lower() == "true"
-    topic = os.getenv("MQTT_SENSOR_TOPIC", "jagatani/sensor/#")
 
     def on_connect(client, userdata, flags, reason_code, properties):
-        print(f"[MQTT Listener] Terhubung (rc={reason_code}), subscribe ke {topic}")
-        client.subscribe(topic)
+        print(f"[MQTT Listener] Terhubung (rc={reason_code})")
+        client.subscribe(TOPIC_SENSOR, qos=1)
+        client.subscribe(TOPIC_STATUS, qos=1)
+        print(f"[MQTT Listener] Subscribe ke {TOPIC_SENSOR} dan {TOPIC_STATUS}")
 
     def on_message(client, userdata, msg):
+        # Status pompa dari ESP32 -> perbarui cache dan status aksi
+        if msg.topic.startswith(PREFIX_STATUS):
+            on_mqtt_status_message(client, userdata, msg)
+            return
+
+        # Data sensor kelembapan tanah
         try:
             payload = json.loads(msg.payload.decode("utf-8"))
             if not isinstance(payload, dict):

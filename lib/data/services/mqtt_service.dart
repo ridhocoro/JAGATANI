@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:mqtt_client/mqtt_client.dart';
 import 'package:mqtt_client/mqtt_server_client.dart';
@@ -16,13 +15,15 @@ class MqttService extends ChangeNotifier {
   }
 
   MqttServerClient? _client;
+  StreamSubscription? _updatesSub;
+  Timer? _retryTimer;
+
   bool _isConnected = false;
   bool get isConnected => _isConnected;
 
   String _statusMessage = 'Belum Dikonfigurasi';
   String get statusMessage => _statusMessage;
 
-  // Penyebab kegagalan koneksi terakhir
   String _lastError = '';
 
   // Settings
@@ -36,13 +37,14 @@ class MqttService extends ChangeNotifier {
   String pumpTopic = 'zigbee2mqtt/pompa/set';
   bool useSsl = false;
 
-  // Sensor reading state (Kelembapan Tanah, Sensor Hujan, Suhu & Kelembaban Udara)
+  // Data sensor. hasSensorData = false selama belum ada data nyata dari broker.
   double _soilHumidity = 64.5;
   double _rainfallAmount = 0.0;
   bool _isRaining = false;
   double _airTemperature = 30.2;
   double _airHumidity = 68.0;
   DateTime _lastUpdate = DateTime.now();
+  bool _hasSensorData = false;
 
   double get soilHumidity => _soilHumidity;
   double get rainfallAmount => _rainfallAmount;
@@ -50,10 +52,9 @@ class MqttService extends ChangeNotifier {
   double get airTemperature => _airTemperature;
   double get airHumidity => _airHumidity;
   DateTime get lastUpdate => _lastUpdate;
+  bool get hasSensorData => _hasSensorData;
 
-  Timer? _simulationTimer;
   DateTime? _lastAlertSoilTime;
-  DateTime? _lastRainAlertTime;
 
   SensorData get currentSensorData => SensorData(
         timestamp: _lastUpdate,
@@ -61,7 +62,7 @@ class MqttService extends ChangeNotifier {
         soilTemperature: 27.5,
         airTemperature: _airTemperature,
         airHumidity: _airHumidity,
-        phLevel: 7.0, // nilai netral internal
+        phLevel: 7.0,
         lightIntensity: 45000.0,
         nitrogenLevel: 62.0,
         phosphorLevel: 45.0,
@@ -126,18 +127,27 @@ class MqttService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Menghubungkan ke broker. Mengembalikan true jika terhubung.
+  /// Tidak ada mode simulasi: jika gagal, status menunjukkan kegagalan dan dicoba ulang.
   Future<bool> connect() async {
-    _statusMessage = 'Menghubungkan ke HiveMQ ($broker)...';
+    _retryTimer?.cancel();
+    _statusMessage = 'Menghubungkan ke $broker...';
     _lastError = '';
     notifyListeners();
 
     try {
+      await _updatesSub?.cancel();
+      _updatesSub = null;
+      _client?.disconnect();
+
       final uniqueClientId = '${clientId}_${DateTime.now().millisecondsSinceEpoch % 10000}';
       _client = MqttServerClient.withPort(broker, uniqueClientId, port);
       _client!.logging(on: false);
       _client!.keepAlivePeriod = 30;
       _client!.autoReconnect = true;
       _client!.resubscribeOnAutoReconnect = true;
+      _client!.onAutoReconnected = _subscribeToTopics;
+      _client!.onDisconnected = _handleDisconnected;
       if (useSsl || port == 8883) {
         _client!.secure = true;
       }
@@ -145,11 +155,9 @@ class MqttService extends ChangeNotifier {
       final connMessage = MqttConnectMessage()
           .withClientIdentifier(uniqueClientId)
           .startClean();
-
       if (username.isNotEmpty) {
         connMessage.authenticateAs(username, password);
       }
-
       _client!.connectionMessage = connMessage;
 
       final status = await _client!.connect().timeout(const Duration(seconds: 15));
@@ -163,75 +171,88 @@ class MqttService extends ChangeNotifier {
       _lastError = 'Status: ${status?.state}';
     } catch (e) {
       _lastError = e.toString();
-      debugPrint('MQTT Connection failed: $e. Memulai fallback telemetri...');
+      debugPrint('MQTT Connection failed: $e');
     }
 
-    // Jika broker belum dapat dijangkau, aktifkan mode simulasi
+    _isConnected = false;
     final pendek = _lastError.length > 80 ? _lastError.substring(0, 80) : _lastError;
-    _isConnected = true;
-    _statusMessage = _lastError.isEmpty
-        ? 'Terhubung (Mode Gateway Lokal: $broker)'
-        : 'Gagal: $pendek';
-    _startSimulatedTelemetry();
+    _statusMessage = 'Gagal terhubung: $pendek';
     notifyListeners();
-    return true;
+    _scheduleRetry();
+    return false;
+  }
+
+  void _scheduleRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = Timer(const Duration(seconds: 20), () {
+      if (!_isConnected) connect();
+    });
+  }
+
+  void _handleDisconnected() {
+    _isConnected = false;
+    _statusMessage = 'Terputus dari $broker. Mencoba menyambung ulang...';
+    notifyListeners();
   }
 
   void _subscribeToTopics() {
-    if (_client == null || !_isConnected) return;
+    if (_client == null) return;
+    _isConnected = true;
+    _statusMessage = 'Terhubung ke $broker ($baseTopic)';
 
-    final subTopic = sensorTopic.isNotEmpty ? sensorTopic : '$baseTopic/#';
-    _client!.subscribe(subTopic, MqttQos.atMostOnce);
-    _client!.subscribe('$baseTopic/#', MqttQos.atMostOnce);
+    _client!.subscribe(sensorTopic, MqttQos.atLeastOnce);
 
-    _client!.updates?.listen((List<MqttReceivedMessage<MqttMessage>> messages) {
+    // Hindari listener ganda setiap kali reconnect
+    _updatesSub?.cancel();
+    _updatesSub = _client!.updates?.listen((messages) {
       for (final msg in messages) {
         final recMess = msg.payload as MqttPublishMessage;
         final payload = MqttPublishPayload.bytesToStringAsString(recMess.payload.message);
         _handleIncomingPayload(msg.topic, payload);
       }
     });
+    notifyListeners();
   }
 
   void _handleIncomingPayload(String topic, String payload) {
     try {
       final jsonMap = json.decode(payload);
-      if (jsonMap is Map<String, dynamic>) {
-        if (jsonMap.containsKey('soil_moisture') || jsonMap.containsKey('soilHumidity')) {
-          _soilHumidity = ((jsonMap['soil_moisture'] ?? jsonMap['soilHumidity']) as num).toDouble();
-          _recordSoil(_soilHumidity);
-        }
-        if (jsonMap.containsKey('rain') || jsonMap.containsKey('rainfall')) {
-          _rainfallAmount = ((jsonMap['rain'] ?? jsonMap['rainfall']) as num).toDouble();
-          _isRaining = _rainfallAmount > 0.1 || (jsonMap['is_raining'] == true);
-        }
-        if (jsonMap.containsKey('temperature') || jsonMap.containsKey('airTemperature')) {
-          _airTemperature = ((jsonMap['temperature'] ?? jsonMap['airTemperature']) as num).toDouble();
-        }
-        if (jsonMap.containsKey('humidity') || jsonMap.containsKey('airHumidity')) {
-          _airHumidity = ((jsonMap['humidity'] ?? jsonMap['airHumidity']) as num).toDouble();
-        }
-        _lastUpdate = DateTime.now();
-        
-        // Cek Peringatan Kritis Kelembaban Rendah
-        if (_soilHumidity < 40.0) {
-          if (_lastAlertSoilTime == null ||
-              DateTime.now().difference(_lastAlertSoilTime!).inMinutes >= 15) {
-            _lastAlertSoilTime = DateTime.now();
-            NotificationService().showPhoneNotification(
-              title: '🚨 Peringatan: Tanah Kritis (<40%)',
-              body: 'Kelembaban tanah saat ini $_soilHumidity%. Tanaman membutuhkan irigasi segera.',
-              category: NotificationCategory.critical,
-            );
-          }
-        }
+      if (jsonMap is! Map<String, dynamic>) return;
 
-        notifyListeners();
+      if (jsonMap.containsKey('soil_moisture') || jsonMap.containsKey('soilHumidity')) {
+        _soilHumidity = ((jsonMap['soil_moisture'] ?? jsonMap['soilHumidity']) as num).toDouble();
+        _hasSensorData = true;
+        _recordSoil(_soilHumidity);
       }
+      if (jsonMap.containsKey('rain') || jsonMap.containsKey('rainfall')) {
+        _rainfallAmount = ((jsonMap['rain'] ?? jsonMap['rainfall']) as num).toDouble();
+        _isRaining = _rainfallAmount > 0.1 || (jsonMap['is_raining'] == true);
+      }
+      if (jsonMap.containsKey('temperature') || jsonMap.containsKey('airTemperature')) {
+        _airTemperature = ((jsonMap['temperature'] ?? jsonMap['airTemperature']) as num).toDouble();
+      }
+      if (jsonMap.containsKey('humidity') || jsonMap.containsKey('airHumidity')) {
+        _airHumidity = ((jsonMap['humidity'] ?? jsonMap['airHumidity']) as num).toDouble();
+      }
+      _lastUpdate = DateTime.now();
+
+      if (_hasSensorData && _soilHumidity < 40.0) {
+        if (_lastAlertSoilTime == null ||
+            DateTime.now().difference(_lastAlertSoilTime!).inMinutes >= 15) {
+          _lastAlertSoilTime = DateTime.now();
+          NotificationService().showPhoneNotification(
+            title: '🚨 Peringatan: Tanah Kritis (<40%)',
+            body: 'Kelembaban tanah saat ini ${_soilHumidity.toStringAsFixed(0)}%. Tanaman membutuhkan irigasi segera.',
+            category: NotificationCategory.critical,
+          );
+        }
+      }
+
+      notifyListeners();
     } catch (_) {}
   }
 
-  // Riwayat kelembapan tanah dari sensor, dirata-rata per jam (disimpan di memori)
+  // Riwayat kelembapan tanah per jam (disimpan di memori)
   final Map<DateTime, (double, int)> _soilByHour = {};
 
   void _recordSoil(double v) {
@@ -252,32 +273,9 @@ class MqttService extends ChangeNotifier {
         .toList();
   }
 
-  void publishPumpCommand(bool turnOn, {String? zoneId}) {
-    if (_client != null && _isConnected) {
-      final builder = MqttClientPayloadBuilder();
-      final targetZone = zoneId ?? 'all';
-      builder.addString(json.encode({
-        'state': turnOn ? 'ON' : 'OFF',
-        'zona_id': targetZone,
-        'timestamp': DateTime.now().toIso8601String()
-      }));
-      final targetTopic = zoneId != null ? '$pumpTopic/$zoneId' : pumpTopic;
-      _client!.publishMessage(targetTopic, MqttQos.atLeastOnce, builder.payload!);
-    }
-  }
-
-  void _startSimulatedTelemetry() {
-    _simulationTimer?.cancel();
-    final random = Random();
-    _simulationTimer = Timer.periodic(const Duration(seconds: 4), (_) {
-      _soilHumidity = double.parse((63.0 + random.nextDouble() * 5.0).toStringAsFixed(1));
-      _lastUpdate = DateTime.now();
-      notifyListeners();
-    });
-  }
-
   void disconnect() {
-    _simulationTimer?.cancel();
+    _retryTimer?.cancel();
+    _updatesSub?.cancel();
     _client?.disconnect();
     _isConnected = false;
     _statusMessage = 'Terputus';
@@ -286,7 +284,8 @@ class MqttService extends ChangeNotifier {
 
   @override
   void dispose() {
-    _simulationTimer?.cancel();
+    _retryTimer?.cancel();
+    _updatesSub?.cancel();
     _client?.disconnect();
     super.dispose();
   }
