@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:jaga_tani/core/theme/app_colors.dart';
+import 'package:jaga_tani/data/services/history_service.dart';
+import 'package:jaga_tani/data/services/mqtt_service.dart';
 
 class MonitoringScreen extends StatefulWidget {
   const MonitoringScreen({super.key});
@@ -17,22 +19,104 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   final List<String> _tabs = ['24 Jam', '7 Hari', '30 Hari'];
   final List<String> _zones = ['Semua', 'Zona A', 'Zona B', 'Zona C'];
 
-  List<FlSpot> _getHumidityData() {
-    final base = [45, 48, 52, 55, 58, 60, 62, 65, 68, 65, 62, 58,
-        55, 52, 48, 46, 45, 47, 50, 53, 57, 60, 62, 64];
-    return List.generate(base.length, (i) => FlSpot(i.toDouble(), base[i].toDouble()));
+  final MqttService _mqtt = MqttService();
+  List<HourlyWeatherPoint> _hourly = [];
+  bool _loading = false;
+
+  static const List<int> _tabDays = [1, 7, 30];
+  static const List<int> _tabHours = [24, 168, 720];
+
+  int get _hours => _tabHours[_selectedTab];
+
+  @override
+  void initState() {
+    super.initState();
+    _mqtt.addListener(_onMqttUpdate);
+    _load();
   }
 
-  List<FlSpot> _getTempData() {
-    final base = [27, 26, 25, 24, 23, 23, 24, 26, 28, 30, 31, 32,
-        33, 33, 32, 31, 30, 29, 28, 28, 29, 30, 31, 31];
-    return List.generate(base.length, (i) => FlSpot(i.toDouble(), base[i].toDouble()));
+  @override
+  void dispose() {
+    _mqtt.removeListener(_onMqttUpdate);
+    super.dispose();
+  }
+
+  void _onMqttUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _load() async {
+    _loading = true;
+    final data = await HistoryService.fetchHourly(pastDays: _tabDays[_selectedTab]);
+    if (mounted) {
+      setState(() {
+        _hourly = data;
+        _loading = false;
+      });
+    }
+  }
+
+  String _fmtTime(DateTime t) => _selectedTab == 0
+      ? '${t.hour.toString().padLeft(2, '0')}:00'
+      : '${t.day}/${t.month}';
+
+  List<HourlyWeatherPoint> get _windowWeather {
+    final cutoff = DateTime.now().subtract(Duration(hours: _hours));
+    return _hourly.where((p) => p.time.isAfter(cutoff)).toList();
+  }
+
+  List<FlSpot> get _soilSpots {
+    final pts = _mqtt.soilHourly(hours: _hours);
+    return List.generate(pts.length, (i) => FlSpot(i.toDouble(), pts[i].value));
+  }
+
+  List<String> get _soilLabels =>
+      _mqtt.soilHourly(hours: _hours).map((p) => _fmtTime(p.time)).toList();
+
+  List<FlSpot> get _tempSpots {
+    final w = _windowWeather;
+    return List.generate(w.length, (i) => FlSpot(i.toDouble(), w[i].temperature));
+  }
+
+  List<FlSpot> get _humSpots {
+    final w = _windowWeather;
+    return List.generate(w.length, (i) => FlSpot(i.toDouble(), w[i].humidity));
+  }
+
+  List<String> get _weatherLabels =>
+      _windowWeather.map((p) => _fmtTime(p.time)).toList();
+
+  List<TableRow> _historyRows() {
+    final rows = _windowWeather.reversed.take(8).toList();
+    return List.generate(rows.length, (i) {
+      final p = rows[i];
+      return TableRow(
+        decoration: BoxDecoration(
+            color: i.isEven ? Colors.white : const Color(0xFFFAFAF8)),
+        children: [
+          '${p.time.hour.toString().padLeft(2, '0')}:00',
+          '${p.temperature.toStringAsFixed(1)}°C',
+          '${p.humidity.toStringAsFixed(0)}%',
+          '${p.precipitation.toStringAsFixed(1)}mm',
+        ]
+            .map((v) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                  child: Text(v,
+                      style: GoogleFonts.spaceGrotesk(
+                          fontSize: 12, fontWeight: FontWeight.w500)),
+                ))
+            .toList(),
+      );
+    });
   }
 
   Widget _buildNeuTab(String label, int index) {
     final isSelected = _selectedTab == index;
     return GestureDetector(
-      onTap: () => setState(() => _selectedTab = index),
+      onTap: () {
+        setState(() => _selectedTab = index);
+        _load();
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         decoration: BoxDecoration(
@@ -127,7 +211,29 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     );
   }
 
-  Widget _buildLineChart(List<FlSpot> spots, Color lineColor, String label) {
+  Widget _buildChartOrEmpty(List<FlSpot> spots, List<String> labels,
+      Color color, String title, String emptyText) {
+    if (spots.isEmpty) {
+      return _buildNeuCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title,
+                style: GoogleFonts.spaceGrotesk(
+                    fontSize: 14, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 12),
+            Text(_loading ? 'Memuat data...' : emptyText,
+                style: GoogleFonts.spaceGrotesk(
+                    fontSize: 12, color: AppColors.textSecondary)),
+          ],
+        ),
+      );
+    }
+    return _buildLineChart(spots, color, title, labels);
+  }
+
+  Widget _buildLineChart(
+      List<FlSpot> spots, Color lineColor, String label, List<String> xLabels) {
     return _buildNeuCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -181,9 +287,11 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
                   bottomTitles: AxisTitles(
                     sideTitles: SideTitles(
                       showTitles: true,
-                      interval: 4,
+                      interval: (spots.length / 6).ceilToDouble().clamp(1.0, 1000.0),
                       getTitlesWidget: (v, m) => Text(
-                        '${v.toInt()}j',
+                        (v.toInt() >= 0 && v.toInt() < xLabels.length)
+                            ? xLabels[v.toInt()]
+                            : '',
                         style: GoogleFonts.spaceGrotesk(
                             fontSize: 9, color: AppColors.textSecondary),
                       ),
@@ -246,7 +354,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
         actions: [
           IconButton(
               icon: const Icon(Icons.refresh, color: Colors.white),
-              onPressed: () => setState(() {})),
+              onPressed: _load),
         ],
       ),
       body: Column(
@@ -321,10 +429,15 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
                   const SizedBox(height: 16),
 
                   // Charts
-                  _buildLineChart(
-                      _getHumidityData(), AppColors.sensorHumid, '💧 Kelembaban Tanah (%)'),
-                  _buildLineChart(
-                      _getTempData(), AppColors.sensorTemp, '🌡️ Suhu Udara (°C)'),
+                  _buildChartOrEmpty(_soilSpots, _soilLabels, AppColors.sensorHumid,
+                      '💧 Kelembaban Tanah (%) - Sensor',
+                      'Belum ada data sensor tanah. Riwayat dimulai sejak aplikasi terhubung ke sensor.'),
+                  _buildChartOrEmpty(_tempSpots, _weatherLabels, AppColors.sensorTemp,
+                      '🌡️ Suhu Udara (°C) - Open-Meteo',
+                      'Data Open-Meteo belum tersedia.'),
+                  _buildChartOrEmpty(_humSpots, _weatherLabels, const Color(0xFF009688),
+                      '🌬️ Kelembaban Udara (%) - Open-Meteo',
+                      'Data Open-Meteo belum tersedia.'),
 
                   // Data table
                   _buildNeuCard(
@@ -350,7 +463,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
                             TableRow(
                               decoration:
                                   const BoxDecoration(color: Color(0xFFF5F5F0)),
-                              children: ['Waktu', 'Suhu', 'Kelembab.', 'Hujan']
+                              children: ['Waktu', 'Suhu', 'Kelemb. Udara', 'Hujan']
                                   .map((h) => Padding(
                                         padding: const EdgeInsets.symmetric(
                                             vertical: 8, horizontal: 4),
@@ -362,32 +475,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
                                       ))
                                   .toList(),
                             ),
-                            ...List.generate(8, (i) {
-                              final hour = (13 - i);
-                              final humid = 64 - i * 2;
-                              final temp = 31.2 + (i % 3) * 0.5;
-                              return TableRow(
-                                decoration: BoxDecoration(
-                                    color: i.isEven
-                                        ? Colors.white
-                                        : const Color(0xFFFAFAF8)),
-                                children: [
-                                  '$hour:00',
-                                  '${temp.toStringAsFixed(2)}°C',
-                                  '$humid%',
-                                  '0.0mm'
-                                ]
-                                    .map((v) => Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                              vertical: 8, horizontal: 4),
-                                          child: Text(v,
-                                              style: GoogleFonts.spaceGrotesk(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w500)),
-                                        ))
-                                    .toList(),
-                              );
-                            }),
+                            ..._historyRows(),
                           ],
                         ),
                       ],

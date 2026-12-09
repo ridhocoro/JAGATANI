@@ -11,6 +11,10 @@ class WeatherData {
   final String emoji;
   final DateTime updatedAt;
 
+  // Prakiraan hujan terdekat dalam 24 jam (null jika tidak ada hujan >= 0.5 mm)
+  final String? nextRainTime; // contoh: "14:00"
+  final double? nextRainMm;
+
   WeatherData({
     required this.temperature,
     required this.humidity,
@@ -20,6 +24,8 @@ class WeatherData {
     required this.description,
     required this.emoji,
     required this.updatedAt,
+    this.nextRainTime,
+    this.nextRainMm,
   });
 
   factory WeatherData.fromJson(Map<String, dynamic> json) {
@@ -32,6 +38,26 @@ class WeatherData {
 
     final info = _mapWeatherCode(code);
 
+    // Cari hujan pertama di masa depan dengan curah hujan >= 0.5 mm
+    String? nextTime;
+    double? nextMm;
+    final hourly = json['hourly'] as Map<String, dynamic>?;
+    if (hourly != null) {
+      final times = (hourly['time'] as List?)?.cast<String>() ?? [];
+      final precips = (hourly['precipitation'] as List?) ?? [];
+      final now = DateTime.now();
+      for (int i = 0; i < times.length && i < precips.length; i++) {
+        final t = DateTime.parse(times[i]);
+        if (t.isBefore(now)) continue;
+        final mm = (precips[i] as num?)?.toDouble() ?? 0.0;
+        if (mm >= 0.5) {
+          nextTime = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+          nextMm = mm;
+          break;
+        }
+      }
+    }
+
     return WeatherData(
       temperature: temp,
       humidity: hum,
@@ -41,6 +67,8 @@ class WeatherData {
       description: info.$1,
       emoji: info.$2,
       updatedAt: DateTime.now(),
+      nextRainTime: nextTime,
+      nextRainMm: nextMm,
     );
   }
 
@@ -78,6 +106,7 @@ class WeatherData {
   }
 
   static WeatherData defaultData() {
+    // Dipakai hanya saat offline. Nilai ini adalah contoh, bukan data nyata.
     return WeatherData(
       temperature: 29.5,
       humidity: 72,
@@ -92,8 +121,8 @@ class WeatherData {
 }
 
 class WeatherService {
-  // Default koordinat lahan pertanian (misal: Jawa Barat / Lahan Sawah Indonesia)
-  static const double defaultLat = -6.5971; // Bogor / Sawah sekitar
+  // Koordinat lahan: Bogor
+  static const double defaultLat = -6.5971;
   static const double defaultLng = 106.8060;
 
   static Future<WeatherData> fetchCurrentWeather({
@@ -101,7 +130,10 @@ class WeatherService {
     double lng = defaultLng,
   }) async {
     final url = Uri.parse(
-      'https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lng&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m&timezone=Asia%2FJakarta',
+      'https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lng'
+      '&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m'
+      '&hourly=precipitation&forecast_days=2'
+      '&timezone=Asia%2FJakarta',
     );
 
     try {
@@ -111,7 +143,7 @@ class WeatherService {
         return WeatherData.fromJson(data);
       }
     } catch (_) {
-      // Fallback data jika offline / timeout
+      // Fallback jika offline
     }
     return WeatherData.defaultData();
   }

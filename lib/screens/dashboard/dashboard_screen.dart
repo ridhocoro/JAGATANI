@@ -44,6 +44,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) setState(() {});
   }
 
+  DateTime? _lastForecastNotif;
+
   Future<void> _loadWeather() async {
     final w = await WeatherService.fetchCurrentWeather();
     if (mounted) {
@@ -52,6 +54,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _isLoadingWeather = false;
       });
     }
+    _maybeNotifyForecast(w);
+  }
+
+  void _maybeNotifyForecast(WeatherData w) {
+    if (w.nextRainTime == null) return;
+    final now = DateTime.now();
+    if (_lastForecastNotif != null && now.difference(_lastForecastNotif!).inHours < 3) return;
+    _lastForecastNotif = now;
+    _notifService.showPhoneNotification(
+      title: '🌧️ Prakiraan Hujan (Open-Meteo)',
+      body: 'Hujan sekitar ${w.nextRainMm} mm diprakirakan pukul ${w.nextRainTime} di Bogor.',
+      category: NotificationCategory.ai,
+    );
   }
 
   @override
@@ -691,6 +706,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // ══════════════════════════════════════════════════════════════════════════
   Widget _buildSensorGrid() {
     final bool isMoistWarning = _mqtt.soilHumidity < 50.0;
+    final w = _weather;
+    final bool isRainingNow = (w?.precipitation ?? 0) > 0.1;
 
     final sensors = [
       _SensorData(
@@ -703,46 +720,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
         isWarning: isMoistWarning,
       ),
       _SensorData(
-        emoji: _mqtt.isRaining ? '🌧️' : '☀️',
-        label: 'Sensor Hujan',
-        value: _mqtt.isRaining
-            ? '${_mqtt.rainfallAmount.toStringAsFixed(1)} mm'
-            : '0.0 mm (Kering)',
-        color: _mqtt.isRaining ? const Color(0xFF1976D2) : const Color(0xFFFFB300),
-        status: _mqtt.isRaining ? 'Hujan Turun' : 'Tidak Hujan',
-        statusColor: _mqtt.isRaining ? const Color(0xFF1976D2) : AppColors.success,
+        emoji: isRainingNow ? '🌧️' : '☀️',
+        label: 'Hujan (Open-Meteo)',
+        value: w == null ? '—' : '${w.precipitation.toStringAsFixed(1)} mm',
+        color: isRainingNow ? const Color(0xFF1976D2) : const Color(0xFFFFB300),
+        status: w == null ? 'Memuat...' : (isRainingNow ? 'Hujan Turun' : 'Tidak Hujan'),
+        statusColor: isRainingNow ? const Color(0xFF1976D2) : AppColors.success,
       ),
       _SensorData(
         emoji: '🌬️',
-        label: 'Kelembaban Udara',
-        value: '${_mqtt.airHumidity.toStringAsFixed(0)}%',
+        label: 'Kelembaban Udara (Open-Meteo)',
+        value: w == null ? '—' : '${w.humidity}%',
         color: const Color(0xFF009688),
-        status: 'Optimal',
+        status: w == null ? 'Memuat...' : 'Open-Meteo',
         statusColor: AppColors.success,
       ),
       _SensorData(
         emoji: '🌡️',
-        label: 'Suhu Lingkungan',
-        value: '${_mqtt.airTemperature.toStringAsFixed(1)}°C',
+        label: 'Suhu (Open-Meteo)',
+        value: w == null ? '—' : '${w.temperature.toStringAsFixed(1)}°C',
         color: AppColors.sensorTemp,
-        status: 'Normal',
+        status: w == null ? 'Memuat...' : 'Open-Meteo',
         statusColor: AppColors.success,
       ),
       _SensorData(
         emoji: '⚡',
-        label: 'Pompa Irigasi',
-        value: _mqtt.soilHumidity < 50.0 ? 'AKTIF (ON)' : 'STANDBY (OFF)',
-        color: _mqtt.soilHumidity < 50.0 ? AppColors.warning : const Color(0xFF4CAF50),
-        status: _mqtt.soilHumidity < 50.0 ? 'Menyiram' : 'Otomatis',
-        statusColor: _mqtt.soilHumidity < 50.0 ? AppColors.warning : AppColors.success,
-      ),
-      _SensorData(
-        emoji: '🛡️',
-        label: 'Proteksi Hujan',
-        value: _mqtt.isRaining ? 'INTERLOCK ON' : 'MONITORING',
-        color: const Color(0xFF673AB7),
-        status: _mqtt.isRaining ? 'Pompa Ditahan' : 'Normal',
-        statusColor: AppColors.success,
+        label: 'Pompa Irigasi (LED)',
+        value: isMoistWarning ? 'AKTIF (ON)' : 'STANDBY (OFF)',
+        color: isMoistWarning ? AppColors.warning : const Color(0xFF4CAF50),
+        status: isMoistWarning ? 'Perlu Irigasi' : 'Otomatis',
+        statusColor: isMoistWarning ? AppColors.warning : AppColors.success,
       ),
     ];
 

@@ -191,6 +191,7 @@ class MqttService extends ChangeNotifier {
       if (jsonMap is Map<String, dynamic>) {
         if (jsonMap.containsKey('soil_moisture') || jsonMap.containsKey('soilHumidity')) {
           _soilHumidity = ((jsonMap['soil_moisture'] ?? jsonMap['soilHumidity']) as num).toDouble();
+          _recordSoil(_soilHumidity);
         }
         if (jsonMap.containsKey('rain') || jsonMap.containsKey('rainfall')) {
           _rainfallAmount = ((jsonMap['rain'] ?? jsonMap['rainfall']) as num).toDouble();
@@ -217,22 +218,30 @@ class MqttService extends ChangeNotifier {
           }
         }
 
-        // Cek Proteksi Hujan Terpicu
-        if (_isRaining && _rainfallAmount > 0.5) {
-          if (_lastRainAlertTime == null ||
-              DateTime.now().difference(_lastRainAlertTime!).inMinutes >= 30) {
-            _lastRainAlertTime = DateTime.now();
-            NotificationService().showPhoneNotification(
-              title: '⛈️ Proteksi Hujan: Irigasi Dikunci',
-              body: 'Hujan terdeteksi ($_rainfallAmount mm). Pompa ditahan untuk mencegah genangan air.',
-              category: NotificationCategory.critical,
-            );
-          }
-        }
-
         notifyListeners();
       }
     } catch (_) {}
+  }
+
+  // Riwayat kelembapan tanah dari sensor, dirata-rata per jam (disimpan di memori)
+  final Map<DateTime, (double, int)> _soilByHour = {};
+
+  void _recordSoil(double v) {
+    final now = DateTime.now();
+    final key = DateTime(now.year, now.month, now.day, now.hour);
+    final prev = _soilByHour[key];
+    _soilByHour[key] = prev == null ? (v, 1) : (prev.$1 + v, prev.$2 + 1);
+    _soilByHour.removeWhere((k, _) => now.difference(k).inDays > 31);
+  }
+
+  /// Rata-rata kelembapan tanah per jam dalam [hours] jam terakhir, dari yang terlama.
+  List<({DateTime time, double value})> soilHourly({required int hours}) {
+    final cutoff = DateTime.now().subtract(Duration(hours: hours));
+    final entries = _soilByHour.entries.where((e) => e.key.isAfter(cutoff)).toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return entries
+        .map((e) => (time: e.key, value: e.value.$1 / e.value.$2))
+        .toList();
   }
 
   void publishPumpCommand(bool turnOn, {String? zoneId}) {
@@ -254,8 +263,6 @@ class MqttService extends ChangeNotifier {
     final random = Random();
     _simulationTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       _soilHumidity = double.parse((63.0 + random.nextDouble() * 5.0).toStringAsFixed(1));
-      _isRaining = random.nextDouble() > 0.85;
-      _rainfallAmount = _isRaining ? double.parse((0.5 + random.nextDouble() * 2.0).toStringAsFixed(1)) : 0.0;
       _lastUpdate = DateTime.now();
       notifyListeners();
     });
