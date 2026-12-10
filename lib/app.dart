@@ -17,6 +17,7 @@ import 'screens/community/community_screen.dart';
 import 'screens/profile/profile_screen.dart';
 import 'screens/notification/notification_screen.dart';
 import 'widgets/double_back_exit_handler.dart';
+import 'screens/ai/ai_chat_screen.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -63,6 +64,10 @@ final GoRouter _router = GoRouter(
     GoRoute(
       path: AppConstants.routeAiDiagnosa,
       builder: (context, state) => const AiDiagnosaScreen(),
+    ),
+    GoRoute(
+      path: AppConstants.routeAiChat,
+      builder: (context, state) => const AiChatScreen(),
     ),
     GoRoute(
       path: AppConstants.routeReport,

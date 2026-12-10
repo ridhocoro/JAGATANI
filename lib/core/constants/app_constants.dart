@@ -30,4 +30,5 @@ class AppConstants {
   static const String routeCommunity = '/community';
   static const String routeProfile = '/profile';
   static const String routeNotifications = '/notifications';
+  static const String routeAiChat = '/ai/chat';
 }

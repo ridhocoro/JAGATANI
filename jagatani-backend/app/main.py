@@ -21,12 +21,14 @@ from app.api.sistem import router as sistem_router
 from app.db.model_aktuator import init_aktuator_db
 from app.data.ingest import init_db, start_mqtt_listener_background
 from app.jadwal.penjadwal import mulai_penjadwal_background
+from app.api.chatbot import router as chatbot_router
 
 app = FastAPI(
     title="JagaTani AI & Decision Backend",
     description="Backend Machine Learning & Expert System untuk Smart Agriculture JagaTani (F-01, F-02, F-03)",
     version="1.1.0"
 )
+
 
 # Aktifkan CORS untuk Flutter App
 app.add_middleware(
@@ -44,6 +46,7 @@ app.include_router(prediksi_router, tags=["F-01: Prediksi Kelembaban 24 Jam"])
 app.include_router(irigasi_router, tags=["F-02: Klasifikasi Keputusan Irigasi"])
 app.include_router(pemupukan_router, tags=["F-03: Rekomendasi Pemupukan & A-02 Catatan"])
 app.include_router(aktuator_router, tags=["A-01: Pengairan & Aktuator"])
+app.include_router(chatbot_router, tags=["Chatbot AI"])
 
 
 @app.on_event("startup")
