@@ -209,3 +209,17 @@ def test_s08_model_gagal_dimuat_dilatih_ulang(monkeypatch, tmp_path):
     monkeypatch.setattr(joblib, "load", asli)
     inferensi.segarkan_cache_model()
     assert client.get("/kesehatan").json()["status"] == "ok"
+
+
+def test_f02_tanpa_fitur_prakiraan():
+    """Pengaman kebocoran: F-02 tidak boleh memakai prakiraan hujan sebagai fitur."""
+    import json, os
+    import joblib
+    from app.ml.fitur import FEATURE_COLUMNS_F02
+    from app.ml.latih_irigasi import MODEL_PATH, METRICS_PATH
+    assert not any("prakiraan" in c for c in FEATURE_COLUMNS_F02)
+    assert joblib.load(MODEL_PATH).n_features_in_ == len(FEATURE_COLUMNS_F02)
+    with open(METRICS_PATH) as f:
+        met = json.load(f)
+    assert not any("prakiraan" in x["nama"] for x in met["x_fitur"])
+    assert "random_forest_dengan_prakiraan_BOCOR" in met["ablasi"]
