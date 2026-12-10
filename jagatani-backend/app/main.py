@@ -43,6 +43,10 @@ def on_startup():
     init_aktuator_db()
     init_db()
 
+    # Jika model gagal dimuat (mis. beda versi scikit-learn di server), latih ulang di latar belakang
+    from app.ml.inferensi import latih_ulang_jika_perlu
+    latih_ulang_jika_perlu()
+
     # Dengarkan data sensor dari MQTT (matikan dengan ENABLE_MQTT_LISTENER=false)
     start_mqtt_listener_background()
     # Penjadwal mode otomatis: evaluasi F-02 tiap 15 menit
