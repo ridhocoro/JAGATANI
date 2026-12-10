@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:jaga_tani/data/services/zona_service.dart';
 
 enum NotificationCategory {
   critical,
@@ -70,41 +71,9 @@ class NotificationService extends ChangeNotifier {
       }
 
       _isInitialized = true;
-      _seedDefaultNotifications();
     } catch (e) {
       debugPrint('Failed to initialize local notifications: $e');
     }
-  }
-
-  void _seedDefaultNotifications() {
-    if (_notifications.isNotEmpty) return;
-    final now = DateTime.now();
-    _notifications.addAll([
-      AppNotificationItem(
-        id: '1',
-        title: '🌱 AI: Rekomendasi Pemupukan Siap',
-        body: 'Model F-03 merekomendasikan pupuk NPK 16-16-16 (120 kg/ha) untuk fase vegetatif Zona A.',
-        timestamp: now.subtract(const Duration(minutes: 25)),
-        category: NotificationCategory.ai,
-        isRead: false,
-      ),
-      AppNotificationItem(
-        id: '2',
-        title: '🚿 Pompa Irigasi Selesai',
-        body: 'Penyiraman otomatis Zona B telah selesai (durasi 15 menit, debit 30 liter). Kelembaban kini 68%.',
-        timestamp: now.subtract(const Duration(hours: 2)),
-        category: NotificationCategory.actuator,
-        isRead: false,
-      ),
-      AppNotificationItem(
-        id: '3',
-        title: '⛈️ Proteksi Hujan Aktif',
-        body: 'Sensor hujan mendeteksi presipitasi di lahan Bogor. Penyiraman otomatis ditahan sementara demi efisiensi.',
-        timestamp: now.subtract(const Duration(hours: 5)),
-        category: NotificationCategory.critical,
-        isRead: true,
-      ),
-    ]);
   }
 
   /// Menampilkan push notification langsung ke HP (Android Status Bar)
@@ -190,11 +159,22 @@ class NotificationService extends ChangeNotifier {
     }
   }
 
-  /// Kirim tes notifikasi instan ke HP petani
+  /// Kirim notifikasi kelembaban tanah Zona A hanya jika data sensor nyata tersedia
+  /// dan berada di bawah ambang siram dari backend. Tidak ada angka tetap; bila data
+  /// tidak tersedia, tidak ada notifikasi yang dikirim.
   Future<void> sendTestNotification() async {
+    final sensor = await ZonaService.fetchSensorTerbaru();
+    final kelembaban = sensor?.kelembabanTanah;
+    if (sensor == null || !sensor.tersedia || kelembaban == null) return;
+
+    final lahan = await ZonaService.fetchZonaAktif();
+    if (lahan == null || lahan.ambangSiram <= 0) return;
+    if (kelembaban >= lahan.ambangSiram) return;
+
     await showPhoneNotification(
       title: '🚨 Peringatan Lahan: Tanah Mulai Kering!',
-      body: 'Kelembaban tanah terdeteksi 38% di Zona A (Bogor). Sistem merekomendasikan irigasi 15 menit.',
+      body:
+          'Kelembaban tanah ${lahan.nama} saat ini ${kelembaban.toStringAsFixed(0)}%, di bawah ambang siram ${lahan.ambangSiram.toStringAsFixed(0)}%.',
       category: NotificationCategory.critical,
     );
   }

@@ -4,6 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:iconsax/iconsax.dart';
 import 'package:jaga_tani/core/theme/app_colors.dart';
+import 'package:jaga_tani/data/services/profil_service.dart';
+import 'package:jaga_tani/data/services/zona_service.dart';
+import 'package:jaga_tani/widgets/avatar_inisial.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -13,31 +16,53 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  String _userName = 'Pak Budi Santoso';
-  String _userTitle = 'Petani Padi & Jagung  |  Jawa Tengah';
-  String _userLocation = 'Jawa Tengah';
-  String _userCrops = 'Padi & Jagung';
+  static const String _labelZona = 'Zona A';
 
-  final List<Map<String, dynamic>> _farms = [
-    {
-      'name': 'Kebun Pak Budi (Zona A+B)',
-      'plant': 'Padi',
-      'area': '2.3 Ha',
-      'score': 74,
-      'zone': 'Zona A & B',
+  ProfilPengguna _profil = const ProfilPengguna();
+  LahanInfo? _lahan;
+
+  /// Lahan tambahan dari tombol "Tambah Lahan". Hanya ada selama aplikasi berjalan,
+  /// karena penyimpanan profil saat ini hanya memuat satu lahan.
+  final List<Map<String, dynamic>> _farms = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _muatProfil();
+  }
+
+  Future<void> _muatProfil() async {
+    final profil = await ProfilService.muat();
+    if (!mounted) return;
+    setState(() => _profil = profil);
+
+    final lahan = await ZonaService.fetchZonaAktif();
+    if (!mounted) return;
+    setState(() => _lahan = lahan);
+  }
+
+  String get _zonaId => _lahan?.zonaId ?? kZonaAktif;
+
+  /// Lahan dari profil. Null jika profil belum diisi.
+  Map<String, dynamic>? get _lahanProfil {
+    if (!_profil.sudahDiisi) return null;
+    return {
+      'name': _lahan?.nama ?? 'Lahan Saya',
+      'plant': _profil.tanaman,
+      'area': _profil.luasHa > 0 ? '${_profil.luasHa.toStringAsFixed(1)} Ha' : '',
+      'zone': _labelZona,
       'emoji': '🌾',
-      'color': Color(0xFFE8F5E9),
-    },
-    {
-      'name': 'Lahan Cabai Magelang',
-      'plant': 'Cabai',
-      'area': '0.5 Ha',
-      'score': 82,
-      'zone': 'Zona C',
-      'emoji': '🌶️',
-      'color': Color(0xFFFFEBEE),
-    },
-  ];
+      'color': const Color(0xFFE8F5E9),
+    };
+  }
+
+  List<Map<String, dynamic>> get _semuaLahan {
+    final profilLahan = _lahanProfil;
+    return [
+      if (profilLahan != null) profilLahan,
+      ..._farms,
+    ];
+  }
 
   final List<Map<String, dynamic>> _menuGroups = [
     {
@@ -116,7 +141,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 children: [
                   _buildSectionTitle('Lahan Saya'),
                   const SizedBox(height: 10),
-                  ..._farms.map((farm) => Padding(
+                  if (_semuaLahan.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        'Belum ada lahan. Isi profil Anda untuk mulai.',
+                        style: GoogleFonts.spaceGrotesk(fontSize: 13, color: AppColors.textSecondary),
+                      ),
+                    ),
+                  ..._semuaLahan.map((farm) => Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: _buildFarmCard(farm),
                       )),
@@ -197,30 +230,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ],
               ),
               const SizedBox(height: 24),
-              // Avatar
-              Container(
-                width: 84,
-                height: 84,
-                decoration: BoxDecoration(
-                  color: AppColors.accent,
-                  border: Border.all(color: Colors.black, width: 3),
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: const [BoxShadow(color: Colors.black, offset: Offset(4, 4), blurRadius: 0)],
-                ),
-                child: Center(
-                  child: Text(
-                    _userName.trim().isNotEmpty ? _userName.trim()[0].toUpperCase() : 'P',
-                    style: GoogleFonts.spaceGrotesk(
-                      fontSize: 36,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.black,
-                    ),
-                  ),
-                ),
+              // Avatar: huruf pertama nama, diketuk untuk edit profil
+              GestureDetector(
+                onTap: _showEditProfileModal,
+                child: AvatarInisial(nama: _profil.nama, radius: 42),
               ),
               const SizedBox(height: 14),
               Text(
-                _userName,
+                _profil.sudahDiisi ? _profil.nama : 'Isi profil Anda',
+                textAlign: TextAlign.center,
                 style: GoogleFonts.spaceGrotesk(
                   fontSize: 22,
                   fontWeight: FontWeight.w900,
@@ -229,7 +247,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                _userTitle,
+                _profil.tanaman.trim().isEmpty ? '' : 'Petani ${_profil.tanaman.trim()}',
                 style: GoogleFonts.spaceGrotesk(
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
@@ -282,9 +300,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
       child: Row(
         children: [
-          _buildStatItem('3', 'Lahan', true),
-          _buildStatItem('2.8 Ha', 'Total Luas', true),
-          _buildStatItem('2024', 'Bergabung', false),
+          _buildStatItem('${_semuaLahan.length}', 'Lahan', true),
+          _buildStatItem('${_profil.luasHa.toStringAsFixed(1)} Ha', 'Total Luas', false),
         ],
       ),
     );
@@ -326,16 +343,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // ─── Farm Cards ───────────────────────────────────────────────────────────────
   Widget _buildFarmCard(Map<String, dynamic> farm) {
-    final score = farm['score'] as int;
-    Color scoreColor;
-    if (score >= 85) {
-      scoreColor = AppColors.success;
-    } else if (score >= 70) {
-      scoreColor = AppColors.accent;
-    } else {
-      scoreColor = AppColors.warning;
-    }
-
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -375,48 +382,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Row(
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
                     children: [
-                      _buildFarmTag(farm['zone']),
-                      const SizedBox(width: 6),
-                      _buildFarmTag(farm['plant']),
-                      const SizedBox(width: 6),
-                      _buildFarmTag(farm['area']),
+                      _buildFarmTag(farm['zone'] as String),
+                      if ((farm['plant'] as String).trim().isNotEmpty)
+                        _buildFarmTag(farm['plant'] as String),
+                      if ((farm['area'] as String).isNotEmpty)
+                        _buildFarmTag(farm['area'] as String),
                     ],
                   ),
                 ],
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: scoreColor,
-                    border: Border.all(color: Colors.black, width: 1.5),
-                    borderRadius: BorderRadius.circular(6),
-                    boxShadow: const [BoxShadow(color: Colors.black, offset: Offset(2, 2), blurRadius: 0)],
-                  ),
-                  child: Text(
-                    '$score',
-                    style: GoogleFonts.spaceGrotesk(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Skor',
-                  style: GoogleFonts.spaceGrotesk(
-                    fontSize: 10,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
             ),
           ),
         ],
@@ -620,106 +598,159 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // ─── Edit Profile Modal ───────────────────────────────────────────────────────
   void _showEditProfileModal() {
-    final nameController = TextEditingController(text: _userName);
-    final cropsController = TextEditingController(text: _userCrops);
-    final locationController = TextEditingController(text: _userLocation);
+    final namaController = TextEditingController(text: _profil.nama);
+    final tanamanController = TextEditingController(text: _profil.tanaman);
+    final luasController = TextEditingController(
+      text: _profil.luasHa > 0 ? _profil.luasHa.toStringAsFixed(1) : '',
+    );
+    String? errorNama;
+    String? errorLuas;
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          border: Border(top: BorderSide(color: Colors.black, width: 2.5)),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-          left: 20,
-          right: 20,
-          top: 20,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '✏️ Edit Profil Petani',
-                    style: GoogleFonts.spaceGrotesk(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(ctx),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              _buildInputLabel('Nama Lengkap'),
-              _buildNeubrutalTextField(nameController, 'Contoh: Pak Budi Santoso'),
-              const SizedBox(height: 12),
-              _buildInputLabel('Komoditas / Tanaman Utama'),
-              _buildNeubrutalTextField(cropsController, 'Contoh: Padi & Jagung'),
-              const SizedBox(height: 12),
-              _buildInputLabel('Lokasi Pertanian'),
-              _buildNeubrutalTextField(locationController, 'Contoh: Jawa Tengah'),
-              const SizedBox(height: 24),
-              GestureDetector(
-                onTap: () {
-                  final newName = nameController.text.trim();
-                  final newCrops = cropsController.text.trim();
-                  final newLoc = locationController.text.trim();
-                  if (newName.isEmpty) return;
-
-                  setState(() {
-                    _userName = newName;
-                    _userCrops = newCrops.isEmpty ? 'Padi' : newCrops;
-                    _userLocation = newLoc.isEmpty ? 'Indonesia' : newLoc;
-                    _userTitle = 'Petani $_userCrops  |  $_userLocation';
-                  });
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Profil berhasil diperbarui! ✅',
-                        style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700),
-                      ),
-                      backgroundColor: AppColors.primary,
-                    ),
-                  );
-                },
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  decoration: BoxDecoration(
-                    color: AppColors.accent,
-                    border: Border.all(color: Colors.black, width: 2),
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: const [
-                      BoxShadow(color: Colors.black, offset: Offset(4, 4), blurRadius: 0),
-                    ],
-                  ),
-                  child: Center(
-                    child: Text(
-                      'Simpan Perubahan',
+      builder: (ctx) => StatefulBuilder(
+        builder: (_, setModalState) => Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(top: BorderSide(color: Colors.black, width: 2.5)),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+            left: 20,
+            right: 20,
+            top: 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '✏️ Edit Profil Petani',
                       style: GoogleFonts.spaceGrotesk(
-                        fontSize: 15,
+                        fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: Colors.black,
+                        color: AppColors.textPrimary,
                       ),
                     ),
-                  ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 16),
+                _buildInputLabel('Nama Lengkap *'),
+                _buildNeubrutalTextField(namaController, 'Contoh: Pak Budi Santoso'),
+                _buildErrorText(errorNama),
+                const SizedBox(height: 12),
+                _buildInputLabel('Tanaman Utama'),
+                _buildNeubrutalTextField(tanamanController, 'Contoh: Padi & Jagung'),
+                const SizedBox(height: 12),
+                _buildInputLabel('Luas Lahan (Ha) *'),
+                _buildNeubrutalTextField(
+                  luasController,
+                  'Contoh: 2.3',
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                ),
+                _buildErrorText(errorLuas),
+                const SizedBox(height: 24),
+                Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => Navigator.pop(ctx),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          decoration: BoxDecoration(
+                            color: AppColors.background,
+                            border: Border.all(color: Colors.black, width: 2),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Center(
+                            child: Text(
+                              'Batal',
+                              style: GoogleFonts.spaceGrotesk(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () async {
+                          final nama = namaController.text.trim();
+                          final tanaman = tanamanController.text.trim();
+                          final luas = double.tryParse(luasController.text.trim().replaceAll(',', '.'));
+                          final eNama = nama.isEmpty ? 'Nama wajib diisi' : null;
+                          final eLuas = (luas == null || luas <= 0) ? 'Luas harus angka lebih dari 0' : null;
+                          if (eNama != null || eLuas != null) {
+                            setModalState(() {
+                              errorNama = eNama;
+                              errorLuas = eLuas;
+                            });
+                            return;
+                          }
+
+                          final baru = _profil.copyWith(
+                            nama: nama,
+                            tanaman: tanaman,
+                            luasHa: luas ?? _profil.luasHa,
+                          );
+                          await ProfilService.simpan(baru);
+                          if (!mounted) return;
+                          setState(() {
+                            _profil = baru;
+                          });
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Profil berhasil diperbarui! ✅',
+                                style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700),
+                              ),
+                              backgroundColor: AppColors.primary,
+                            ),
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          decoration: BoxDecoration(
+                            color: AppColors.accent,
+                            border: Border.all(color: Colors.black, width: 2),
+                            borderRadius: BorderRadius.circular(10),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black, offset: Offset(4, 4), blurRadius: 0),
+                            ],
+                          ),
+                          child: Center(
+                            child: Text(
+                              'Simpan',
+                              style: GoogleFonts.spaceGrotesk(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.black,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -731,7 +762,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final nameController = TextEditingController();
     final cropController = TextEditingController();
     final areaController = TextEditingController();
-    String selectedZone = 'Zona D';
+    String selectedZone = _zonaId;
     String selectedEmoji = '🌾';
 
     final emojis = ['🌾', '🌽', '🌶️', '🍅', '🥬', '🧅', '🥔'];
@@ -811,9 +842,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               child: DropdownButton<String>(
                                 value: selectedZone,
                                 isExpanded: true,
-                                items: ['Zona A', 'Zona B', 'Zona C', 'Zona D', 'Zona E']
-                                    .map((z) => DropdownMenuItem(value: z, child: Text(z, style: GoogleFonts.spaceGrotesk(fontSize: 13, fontWeight: FontWeight.w700))))
-                                    .toList(),
+                                items: [
+                                  DropdownMenuItem(
+                                    value: _zonaId,
+                                    child: Text(
+                                      _labelZona,
+                                      style: GoogleFonts.spaceGrotesk(fontSize: 13, fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ],
                                 onChanged: (v) {
                                   if (v != null) setModalState(() => selectedZone = v);
                                 },
@@ -859,10 +896,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     setState(() {
                       _farms.add({
                         'name': name,
-                        'plant': crop.isEmpty ? 'Padi' : crop,
-                        'area': '${area.isEmpty ? '1.0' : area} Ha',
-                        'score': 80,
-                        'zone': selectedZone,
+                        'plant': crop,
+                        'area': area.isEmpty ? '' : '$area Ha',
+                        'zone': _labelZona,
                         'emoji': selectedEmoji,
                         'color': const Color(0xFFE8F5E9),
                       });
@@ -1120,7 +1156,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildNeubrutalTextField(TextEditingController controller, String hint) {
+  Widget _buildErrorText(String? text) {
+    if (text == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        text,
+        style: GoogleFonts.spaceGrotesk(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.danger),
+      ),
+    );
+  }
+
+  Widget _buildNeubrutalTextField(TextEditingController controller, String hint, {TextInputType? keyboardType}) {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -1129,6 +1176,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
       child: TextField(
         controller: controller,
+        keyboardType: keyboardType,
         style: GoogleFonts.spaceGrotesk(fontSize: 13, fontWeight: FontWeight.w600),
         decoration: InputDecoration(
           hintText: hint,

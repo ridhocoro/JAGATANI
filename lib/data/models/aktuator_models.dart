@@ -22,14 +22,6 @@ class ModeZonaModel {
     );
   }
 
-  factory ModeZonaModel.fallback(String zonaId) {
-    return ModeZonaModel(
-      zonaId: zonaId,
-      mode: 'semi_otomatis',
-      diubahOleh: 'sistem_default',
-      diubahPada: DateTime.now().toIso8601String(),
-    );
-  }
 }
 
 class StatusPompaModel {
@@ -56,9 +48,6 @@ class StatusPompaModel {
     );
   }
 
-  factory StatusPompaModel.fallback() {
-    return StatusPompaModel(pompa: 'off', sisaDetik: 0);
-  }
 }
 
 class AksiAktuatorModel {

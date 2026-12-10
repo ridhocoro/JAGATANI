@@ -175,12 +175,14 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 const SizedBox(width: 8),
                 ElevatedButton(
                   onPressed: () async {
-                    await _service.sendTestNotification();
+                    final terkirim = await _service.sendTestNotification();
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
-                            'Notifikasi telah dikirim ke HP Anda!',
+                            terkirim
+                                ? 'Notifikasi telah dikirim ke HP Anda!'
+                                : 'Tidak dikirim: data kelembaban Zona A belum tersedia atau masih di atas ambang.',
                             style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w600),
                           ),
                           backgroundColor: AppColors.success,

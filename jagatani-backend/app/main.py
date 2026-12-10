@@ -22,6 +22,7 @@ from app.db.model_aktuator import init_aktuator_db
 from app.data.ingest import init_db, start_mqtt_listener_background
 from app.jadwal.penjadwal import mulai_penjadwal_background
 from app.api.chatbot import router as chatbot_router
+from app.api.data_zona import router as data_zona_router
 
 app = FastAPI(
     title="JagaTani AI & Decision Backend",
@@ -47,6 +48,7 @@ app.include_router(irigasi_router, tags=["F-02: Klasifikasi Keputusan Irigasi"])
 app.include_router(pemupukan_router, tags=["F-03: Rekomendasi Pemupukan & A-02 Catatan"])
 app.include_router(aktuator_router, tags=["A-01: Pengairan & Aktuator"])
 app.include_router(chatbot_router, tags=["Chatbot AI"])
+app.include_router(data_zona_router, tags=["Data Zona: sensor terbaru & laporan"])
 
 
 @app.on_event("startup")

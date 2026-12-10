@@ -7,7 +7,12 @@ import 'package:jaga_tani/data/models/ml_result_models.dart';
 import 'package:jaga_tani/data/models/aktuator_models.dart';
 import 'package:jaga_tani/data/services/ml_service.dart';
 import 'package:jaga_tani/data/services/aktuator_service.dart';
+import 'package:jaga_tani/data/services/zona_service.dart';
 import 'package:jaga_tani/widgets/neu_badge.dart';
+
+/// Status yang dipakai MlService saat server tidak bisa dihubungi dan tidak ada cache.
+/// Data pada status ini adalah placeholder, jadi tidak boleh ditampilkan sebagai hasil nyata.
+const String _kStatusOffline = 'offline_cache';
 
 class AiRecommendationScreen extends StatefulWidget {
   const AiRecommendationScreen({super.key});
@@ -17,13 +22,14 @@ class AiRecommendationScreen extends StatefulWidget {
 }
 
 class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
-  String _selectedZone = 'zone_a';
+  String _selectedZone = kZonaAktif;
   bool _isLoading = true;
   bool _isActionLoading = false;
 
   F01MoisturePredictionResponse? _f01Data;
   F02IrrigationDecisionResponse? _f02Data;
   F03FertilizerRecommendationResponse? _f03Data;
+  LahanInfo? _lahanAktif;
   ModeZonaModel? _modeZona;
   StatusPompaModel? _statusPompa;
   List<AksiAktuatorModel> _riwayatAksi = [];
@@ -46,6 +52,7 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
       final modeFuture = AktuatorService.fetchModeZona(_selectedZone);
       final statusFuture = AktuatorService.fetchStatusPompa(_selectedZone);
       final riwayatFuture = AktuatorService.fetchRiwayatAksi(zonaId: _selectedZone, limit: 10);
+      final lahanFuture = ZonaService.fetchZonaAktif();
 
       final results = await Future.wait([
         f01Future,
@@ -54,16 +61,22 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
         modeFuture,
         statusFuture,
         riwayatFuture,
+        lahanFuture,
       ]);
 
       if (mounted) {
         setState(() {
-          _f01Data = results[0] as F01MoisturePredictionResponse;
-          _f02Data = results[1] as F02IrrigationDecisionResponse;
-          _f03Data = results[2] as F03FertilizerRecommendationResponse;
+          final f01 = results[0] as F01MoisturePredictionResponse;
+          final f02 = results[1] as F02IrrigationDecisionResponse;
+          final f03 = results[2] as F03FertilizerRecommendationResponse;
+          // Respons offline dari MlService (placeholder) dibuang, bukan ditampilkan sebagai hasil.
+          _f01Data = f01.status == _kStatusOffline ? null : f01;
+          _f02Data = f02.status == _kStatusOffline ? null : f02;
+          _f03Data = f03.status == _kStatusOffline ? null : f03;
           _modeZona = results[3] as ModeZonaModel;
           _statusPompa = results[4] as StatusPompaModel;
           _riwayatAksi = results[5] as List<AksiAktuatorModel>;
+          _lahanAktif = results[6] as LahanInfo?;
           _isLoading = false;
         });
       }
@@ -253,18 +266,23 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
   }
 
   void _showFormCatatPemupukan(BuildContext context) {
-    // Ambil default dari aturan F-03 jika ada
-    String defaultPupuk = 'NPK 15-15-15';
-    String defaultDosis = '150 kg/ha';
+    // Isian awal hanya diambil dari teks saran aturan F-03 milik backend. Jika tidak ada, kosong.
+    String defaultPupuk = '';
+    String defaultDosis = '';
 
     if (_f03Data != null && _f03Data!.daftarRekomendasi.isNotEmpty) {
-      final firstRule = _f03Data!.daftarRekomendasi.first;
-      if (firstRule.saran.contains('NPK')) {
-        defaultPupuk = 'NPK 15-15-15';
-      } else if (firstRule.saran.contains('Dolomit')) {
+      final saran = _f03Data!.daftarRekomendasi.first.saran;
+      final namaNpk = RegExp(r'NPK\s*\d+(?:\s*-\s*\d+)*').firstMatch(saran);
+      final dosisMatch = RegExp(
+        r'\d+(?:[.,]\d+)?(?:\s*-\s*\d+(?:[.,]\d+)?)?\s*(?:kg|ton)/ha',
+        caseSensitive: false,
+      ).firstMatch(saran);
+      if (namaNpk != null) {
+        defaultPupuk = namaNpk.group(0)!;
+      } else if (saran.contains('Dolomit')) {
         defaultPupuk = 'Kapur Dolomit';
-        defaultDosis = '1.5 ton/ha';
       }
+      defaultDosis = dosisMatch?.group(0) ?? '';
     }
 
     final pupukController = TextEditingController(text: defaultPupuk);
@@ -634,10 +652,13 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
   }
 
   Widget _buildZoneSelector() {
+    // Hanya Zona A. Nama dan tanaman diambil dari backend (/lahan).
     final zones = [
-      {'id': 'zone_a', 'name': 'Zona A', 'crop': 'Padi'},
-      {'id': 'zone_b', 'name': 'Zona B', 'crop': 'Jagung'},
-      {'id': 'zone_c', 'name': 'Zona C', 'crop': 'Cabai'},
+      {
+        'id': kZonaAktif,
+        'name': _lahanAktif?.nama ?? 'Zona A',
+        'crop': _lahanAktif?.tanaman ?? 'Server offline',
+      },
     ];
 
     return Row(
@@ -758,7 +779,7 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
   }
 
   Widget _buildOfflineStatusBanner() {
-    final isOffline = _f01Data?.status == 'offline_cache';
+    final isOffline = _f01Data == null || _f02Data == null || _f03Data == null;
     return InkWell(
       onTap: _showServerConfigDialog,
       borderRadius: BorderRadius.circular(8),
@@ -801,12 +822,18 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
   // ════════════════════════════════════════════════════════════════════════════
   Widget _buildF02IrrigationCard() {
     final d = _f02Data;
-    if (d == null) return const SizedBox.shrink();
 
     Color cardBg;
     Widget badge;
 
-    if (d.isTidakYakin) {
+    if (d == null) {
+      cardBg = Colors.white;
+      badge = const NeuBadge(
+        label: 'SERVER OFFLINE',
+        color: Colors.grey,
+        textColor: Colors.black,
+      );
+    } else if (d.isTidakYakin) {
       cardBg = const Color(0xFFFFFBEA);
       badge = const NeuBadge(
         label: '🤔 TIDAK YAKIN (PERIKSA LAHAN)',
@@ -821,7 +848,7 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
       badge = NeuBadge.safe(label: '✅ TIDAK PERLU IRIGASI');
     }
 
-    final confPercent = (d.confidence * 100).toInt();
+    final confPercent = d == null ? null : (d.confidence * 100).toInt();
 
     return _buildContainerNeu(
       bgColor: cardBg,
@@ -867,16 +894,18 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
                     Row(
                       children: [
                         Text(
-                          '$confPercent%',
+                          d == null ? '-' : '$confPercent%',
                           style: GoogleFonts.spaceGrotesk(
                             fontSize: 24,
                             fontWeight: FontWeight.w900,
-                            color: d.isPerlu ? AppColors.danger : (d.isTidakYakin ? Colors.orange[800] : AppColors.primary),
+                            color: d == null
+                                ? Colors.black54
+                                : (d.isPerlu ? AppColors.danger : (d.isTidakYakin ? Colors.orange[800] : AppColors.primary)),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '(${d.statusKeyakinan.toUpperCase()})',
+                          d == null ? '' : '(${d.statusKeyakinan.toUpperCase()})',
                           style: GoogleFonts.spaceGrotesk(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
@@ -898,7 +927,7 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
                 child: Column(
                   children: [
                     Text('Model', style: GoogleFonts.spaceGrotesk(fontSize: 10, color: Colors.black54)),
-                    Text('Random Forest', style: GoogleFonts.spaceGrotesk(fontSize: 11, fontWeight: FontWeight.bold)),
+                    Text('Backend AI', style: GoogleFonts.spaceGrotesk(fontSize: 11, fontWeight: FontWeight.bold)),
                   ],
                 ),
               ),
@@ -926,7 +955,7 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  d.alasan,
+                  d?.alasan ?? 'Server offline. Keputusan AI tidak tersedia.',
                   style: GoogleFonts.spaceGrotesk(fontSize: 12, height: 1.4),
                 ),
               ],
@@ -968,7 +997,7 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: (_statusPompa?.isOn == true)
                         ? Colors.grey[400]
-                        : (d.isPerlu ? AppColors.danger : AppColors.primary),
+                        : (d?.isPerlu == true ? AppColors.danger : AppColors.primary),
                     foregroundColor: Colors.white,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1031,7 +1060,7 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
   // ════════════════════════════════════════════════════════════════════════════
   Widget _buildF01MoisturePredictionCard() {
     final p = _f01Data;
-    if (p == null) return const SizedBox.shrink();
+    if (p == null) return _buildPlaceholderCard('F-01: PREDIKSI KELEMBABAN 24 JAM');
 
     final pts = p.prediksi24Jam;
     final spots = pts.map((e) => FlSpot(e.jamKe.toDouble(), e.prediksi)).toList();
@@ -1204,7 +1233,7 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
   // ════════════════════════════════════════════════════════════════════════════
   Widget _buildF03FertilizerCard() {
     final f = _f03Data;
-    if (f == null) return const SizedBox.shrink();
+    if (f == null) return _buildPlaceholderCard('F-03: REKOMENDASI PUPUK');
 
     return _buildContainerNeu(
       bgColor: const Color(0xFFFBF8EE),
@@ -1486,6 +1515,32 @@ class _AiRecommendationScreenState extends State<AiRecommendationScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Kartu pengganti saat data F-01/F-03 tidak tersedia dari backend.
+  Widget _buildPlaceholderCard(String judul) {
+    return _buildContainerNeu(
+      bgColor: Colors.white,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            judul,
+            style: GoogleFonts.spaceGrotesk(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.5,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Server offline. Data belum tersedia dan tidak ditampilkan.',
+            style: GoogleFonts.spaceGrotesk(fontSize: 12, color: Colors.black54),
+          ),
+        ],
       ),
     );
   }

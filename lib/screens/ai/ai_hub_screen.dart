@@ -4,9 +4,40 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:jaga_tani/core/constants/app_constants.dart';
 import 'package:jaga_tani/core/theme/app_colors.dart';
+import 'package:jaga_tani/data/services/zona_service.dart';
 
-class AiHubScreen extends StatelessWidget {
+class AiHubScreen extends StatefulWidget {
   const AiHubScreen({super.key});
+
+  @override
+  State<AiHubScreen> createState() => _AiHubScreenState();
+}
+
+class _Urgensi {
+  final String label;
+  final Color color;
+
+  const _Urgensi(this.label, this.color);
+}
+
+class _AiHubScreenState extends State<AiHubScreen> {
+  RingkasanLaporan? _ringkasan;
+  bool _sudahDimuat = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _muatRiwayat();
+  }
+
+  Future<void> _muatRiwayat() async {
+    final hasil = await ZonaService.fetchRingkasan(hari: 30);
+    if (!mounted) return;
+    setState(() {
+      _ringkasan = hasil;
+      _sudahDimuat = true;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,69 +71,70 @@ class AiHubScreen extends StatelessWidget {
             ),
           ],
         ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildHeroCard(),
-            const SizedBox(height: 20),
-            _buildSectionTitle('Fitur AI Utama'),
-            const SizedBox(height: 12),
-            _buildFeatureCard(
-              context: context,
-              emoji: '📡',
-              title: 'Rekomendasi Sensor',
-              description:
-                  'Dapatkan saran tindakan langsung dari data sensor lahan Anda',
-              tags: ['#Irigasi', '#Pupuk', '#Iklim'],
-              buttonLabel: 'Analisis Sekarang',
-              buttonColor: AppColors.accent,
-              buttonTextColor: AppColors.textPrimary,
-              cardColor: const Color(0xFFFFF9E6),
-              route: '/ai/recommendation',
-            ),
-            const SizedBox(height: 16),
-            _buildFeatureCard(
-              context: context,
-              emoji: '🔬',
-              title: 'Diagnosa via Foto',
-              description:
-                  'Foto daun atau batang bermasalah, AI identifikasi penyakit & solusi',
-              tags: ['#Penyakit', '#Hama', '#Nutrisi'],
-              buttonLabel: 'Foto Sekarang',
-              buttonColor: AppColors.primary,
-              buttonTextColor: Colors.white,
-              cardColor: const Color(0xFFE8F5E9),
-              route: '/ai/diagnosa',
-            ),
-            const SizedBox(height: 16),
-            _buildFeatureCard(
-              context: context,
-              emoji: '💬',
-              title: 'Chatbot Pertanian',
-              description: 'Tanya jawab seputar budidaya, irigasi, dan penyakit tanaman. Bisa kirim foto.',
-              tags: ['#Tanya', '#Foto', '#Pertanian'],
-              buttonLabel: 'Mulai Chat',
-              buttonColor: AppColors.accent,
-              buttonTextColor: AppColors.textPrimary,
-              cardColor: const Color(0xFFFFF3E0),
-              route: '/ai/chat',
-            ),
-            const SizedBox(height: 24),
-            _buildSectionTitle('Aktivitas AI Terkini'),
-            const SizedBox(height: 12),
-            _buildRecentActivityList(),
-            const SizedBox(height: 20),
-            _buildTipsCard(),
-            const SizedBox(height: 24),
-          ],
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildHeroCard(),
+              const SizedBox(height: 20),
+              _buildSectionTitle('Fitur AI Utama'),
+              const SizedBox(height: 12),
+              _buildFeatureCard(
+                context: context,
+                emoji: '📡',
+                title: 'Rekomendasi Sensor',
+                description:
+                    'Dapatkan saran tindakan langsung dari data sensor lahan Anda',
+                tags: ['#Irigasi', '#Pupuk', '#Iklim'],
+                buttonLabel: 'Analisis Sekarang',
+                buttonColor: AppColors.accent,
+                buttonTextColor: AppColors.textPrimary,
+                cardColor: const Color(0xFFFFF9E6),
+                route: '/ai/recommendation',
+              ),
+              const SizedBox(height: 16),
+              _buildFeatureCard(
+                context: context,
+                emoji: '🔬',
+                title: 'Diagnosa via Foto',
+                description:
+                    'Foto daun atau batang bermasalah, AI identifikasi penyakit & solusi',
+                tags: ['#Penyakit', '#Hama', '#Nutrisi'],
+                buttonLabel: 'Foto Sekarang',
+                buttonColor: AppColors.primary,
+                buttonTextColor: Colors.white,
+                cardColor: const Color(0xFFE8F5E9),
+                route: '/ai/diagnosa',
+              ),
+              const SizedBox(height: 16),
+              _buildFeatureCard(
+                context: context,
+                emoji: '💬',
+                title: 'Chatbot Pertanian',
+                description:
+                    'Tanya jawab seputar budidaya, irigasi, dan penyakit tanaman. Bisa kirim foto.',
+                tags: ['#Tanya', '#Foto', '#Pertanian'],
+                buttonLabel: 'Mulai Chat',
+                buttonColor: AppColors.accent,
+                buttonTextColor: AppColors.textPrimary,
+                cardColor: const Color(0xFFFFF3E0),
+                route: '/ai/chat',
+              ),
+              const SizedBox(height: 24),
+              _buildSectionTitle('Aktivitas AI Terkini'),
+              const SizedBox(height: 12),
+              _buildRecentActivityList(),
+              const SizedBox(height: 20),
+              _buildTipsCard(),
+              const SizedBox(height: 24),
+            ],
+          ),
         ),
+        bottomNavigationBar: _buildBottomNav(context, 3),
       ),
-      bottomNavigationBar: _buildBottomNav(context, 3),
-    ),
-  );
-}
+    );
+  }
 
   Widget _buildHeroCard() {
     return Container(
@@ -163,54 +195,8 @@ class AiHubScreen extends StatelessWidget {
               color: Colors.white70,
             ),
           ),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              _buildStatChip('127', 'Analisis'),
-              const SizedBox(width: 10),
-              _buildDivider(),
-              const SizedBox(width: 10),
-              _buildStatChip('94%', 'Akurasi'),
-              const SizedBox(width: 10),
-              _buildDivider(),
-              const SizedBox(width: 10),
-              _buildStatChip('3 Hari', 'Aktif'),
-            ],
-          ),
         ],
       ),
-    );
-  }
-
-  Widget _buildStatChip(String value, String label) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          value,
-          style: GoogleFonts.spaceGrotesk(
-            fontSize: 20,
-            fontWeight: FontWeight.w900,
-            color: AppColors.accent,
-          ),
-        ),
-        Text(
-          label,
-          style: GoogleFonts.spaceGrotesk(
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            color: Colors.white60,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDivider() {
-    return Container(
-      height: 30,
-      width: 1.5,
-      color: Colors.white24,
     );
   }
 
@@ -366,32 +352,17 @@ class AiHubScreen extends StatelessWidget {
   }
 
   Widget _buildRecentActivityList() {
-    final activities = [
-      {
-        'icon': '🧠',
-        'title': 'Rekomendasi irigasi Zona A',
-        'subtitle': 'Segera',
-        'time': '2 jam lalu',
-        'color': AppColors.danger,
-        'urgency': 'SEGERA',
-      },
-      {
-        'icon': '🔬',
-        'title': 'Diagnosa: Defisiensi Nitrogen terdeteksi',
-        'subtitle': 'Perlu tindakan',
-        'time': '1 hari lalu',
-        'color': AppColors.warning,
-        'urgency': 'PERHATIAN',
-      },
-      {
-        'icon': '🧠',
-        'title': 'pH lahan stabil, tidak ada tindakan',
-        'subtitle': 'Normal',
-        'time': '2 hari lalu',
-        'color': AppColors.success,
-        'urgency': 'AMAN',
-      },
-    ];
+    if (!_sudahDimuat) {
+      return _buildPesanKotak('Memuat aktivitas...');
+    }
+    final ringkasan = _ringkasan;
+    if (ringkasan == null) {
+      return _buildPesanKotak('Server offline');
+    }
+    final riwayat = ringkasan.riwayat.take(3).toList();
+    if (riwayat.isEmpty) {
+      return _buildPesanKotak('Belum ada aktivitas');
+    }
 
     return Container(
       decoration: BoxDecoration(
@@ -407,79 +378,11 @@ class AiHubScreen extends StatelessWidget {
         ],
       ),
       child: Column(
-        children: activities.asMap().entries.map((entry) {
-          final index = entry.key;
-          final activity = entry.value;
-          final isLast = index == activities.length - 1;
-
+        children: riwayat.asMap().entries.map((entry) {
+          final isLast = entry.key == riwayat.length - 1;
           return Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: (activity['color'] as Color).withOpacity(0.12),
-                        border: Border.all(
-                            color: activity['color'] as Color, width: 1.5),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Center(
-                        child: Text(
-                          activity['icon'] as String,
-                          style: const TextStyle(fontSize: 20),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            activity['title'] as String,
-                            style: GoogleFonts.spaceGrotesk(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            activity['time'] as String,
-                            style: GoogleFonts.spaceGrotesk(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w400,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: (activity['color'] as Color).withOpacity(0.15),
-                        border: Border.all(
-                            color: activity['color'] as Color, width: 1.5),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        activity['urgency'] as String,
-                        style: GoogleFonts.spaceGrotesk(
-                          fontSize: 9,
-                          fontWeight: FontWeight.w800,
-                          color: activity['color'] as Color,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              _buildActivityRow(entry.value),
               if (!isLast)
                 Divider(
                     height: 1,
@@ -490,6 +393,149 @@ class AiHubScreen extends StatelessWidget {
         }).toList(),
       ),
     );
+  }
+
+  Widget _buildPesanKotak(String pesan) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: Colors.black, width: 2),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [
+          BoxShadow(
+            color: Colors.black,
+            offset: Offset(4, 4),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: Text(
+        pesan,
+        style: GoogleFonts.spaceGrotesk(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textSecondary,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActivityRow(AksiLaporan aksi) {
+    final urgensi = _urgensiDari(aksi.status);
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: urgensi.color.withOpacity(0.12),
+              border: Border.all(color: urgensi.color, width: 1.5),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Center(
+              child: Text(
+                aksi.adalahPupuk ? '🌱' : '💧',
+                style: const TextStyle(fontSize: 20),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _labelJenis(aksi.jenis),
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${_formatWaktu(aksi.waktu)} · ${_labelStatus(aksi.status)}',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w400,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: urgensi.color.withOpacity(0.15),
+              border: Border.all(color: urgensi.color, width: 1.5),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              urgensi.label,
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 9,
+                fontWeight: FontWeight.w800,
+                color: urgensi.color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  _Urgensi _urgensiDari(String status) {
+    switch (status) {
+      case 'dikirim':
+        return _Urgensi('SEGERA', AppColors.danger);
+      case 'ditolak_pengaman':
+        return _Urgensi('PERHATIAN', AppColors.warning);
+      case 'berhasil':
+        return _Urgensi('AMAN', AppColors.success);
+      default:
+        return _Urgensi(
+          status.isEmpty ? '-' : status.toUpperCase(),
+          AppColors.textSecondary,
+        );
+    }
+  }
+
+  String _labelJenis(String jenis) {
+    switch (jenis) {
+      case 'pompa_irigasi':
+        return 'Penyiraman';
+      case 'pupuk':
+        return 'Pemupukan';
+      default:
+        return jenis.isEmpty ? '-' : jenis;
+    }
+  }
+
+  String _labelStatus(String status) {
+    switch (status) {
+      case 'berhasil':
+        return 'Berhasil';
+      case 'ditolak_pengaman':
+        return 'Ditolak pengaman';
+      case 'dikirim':
+        return 'Dikirim';
+      default:
+        return status.isEmpty ? '-' : status;
+    }
+  }
+
+  String _formatWaktu(String waktu) {
+    if (waktu.isEmpty) return '-';
+    final t = DateTime.tryParse(waktu);
+    if (t == null) return waktu;
+    final l = t.toLocal();
+    String dua(int n) => n.toString().padLeft(2, '0');
+    return '${dua(l.day)}/${dua(l.month)}/${l.year} ${dua(l.hour)}:${dua(l.minute)}';
   }
 
   Widget _buildTipsCard() {
@@ -526,7 +572,7 @@ class AiHubScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'AI kami dilatih dengan data 10.000+ lahan padi, jagung, dan sayuran di Indonesia untuk memberikan rekomendasi yang paling akurat.',
+                  'Model AI hanya membantu pemeriksaan awal. Untuk keputusan penanganan, konsultasikan dengan penyuluh.',
                   style: GoogleFonts.spaceGrotesk(
                     fontSize: 12,
                     fontWeight: FontWeight.w400,

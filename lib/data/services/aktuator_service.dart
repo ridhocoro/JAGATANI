@@ -14,7 +14,7 @@ class AktuatorService {
   static final List<AksiAktuatorModel> _localRiwayat = [];
 
   /// Membaca mode kontrol zona (manual, semi_otomatis, otomatis)
-  static Future<ModeZonaModel> fetchModeZona(String zonaId) async {
+  static Future<ModeZonaModel?> fetchModeZona(String zonaId) async {
     final url = Uri.parse('$baseUrl/zona/$zonaId/mode');
     try {
       final response = await http.get(url).timeout(requestTimeout);
@@ -23,7 +23,7 @@ class AktuatorService {
         return ModeZonaModel.fromJson(data);
       }
     } catch (_) {}
-    return ModeZonaModel.fallback(zonaId);
+    return null; // offline
   }
 
   /// Mengubah mode kontrol zona
@@ -128,7 +128,7 @@ class AktuatorService {
   }
 
   /// Membaca status real-time pompa dari ESP32
-  static Future<StatusPompaModel> fetchStatusPompa(String zonaId) async {
+  static Future<StatusPompaModel?> fetchStatusPompa(String zonaId) async {
     final url = Uri.parse('$baseUrl/aktuator/status/$zonaId');
     try {
       final response = await http.get(url).timeout(requestTimeout);
@@ -139,7 +139,7 @@ class AktuatorService {
         }
       }
     } catch (_) {}
-    return StatusPompaModel.fallback();
+    return null; // offline
   }
 
   /// Membaca riwayat aksi aktuator (pompa dan pupuk)

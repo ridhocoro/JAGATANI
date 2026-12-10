@@ -6,6 +6,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:jaga_tani/core/theme/app_colors.dart';
 import 'package:jaga_tani/data/services/history_service.dart';
 import 'package:jaga_tani/data/services/mqtt_service.dart';
+import 'package:jaga_tani/data/services/zona_service.dart';
 
 class MonitoringScreen extends StatefulWidget {
   const MonitoringScreen({super.key});
@@ -17,11 +18,16 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   int _selectedTab = 0;
   int _selectedZone = 0;
   final List<String> _tabs = ['24 Jam', '7 Hari', '30 Hari'];
-  final List<String> _zones = ['Semua', 'Zona A', 'Zona B', 'Zona C'];
+  final List<String> _zones = ['Zona A'];
 
   final MqttService _mqtt = MqttService();
   List<HourlyWeatherPoint> _hourly = [];
   bool _loading = false;
+
+  // Data zona dari backend. null berarti server tidak bisa dihubungi.
+  SensorTerbaru? _sensor;
+  RingkasanLaporan? _ringkasan;
+  bool _zonaLoaded = false;
 
   static const List<int> _tabDays = [1, 7, 30];
   static const List<int> _tabHours = [24, 168, 720];
@@ -47,13 +53,51 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
 
   Future<void> _load() async {
     _loading = true;
-    final data = await HistoryService.fetchHourly(pastDays: _tabDays[_selectedTab]);
+    final hourlyFuture = HistoryService.fetchHourly(pastDays: _tabDays[_selectedTab]);
+    final sensorFuture = ZonaService.fetchSensorTerbaru();
+    final ringkasanFuture = ZonaService.fetchRingkasan(hari: 30);
+    final data = await hourlyFuture;
+    final sensor = await sensorFuture;
+    final ringkasan = await ringkasanFuture;
     if (mounted) {
       setState(() {
         _hourly = data;
+        _sensor = sensor;
+        _ringkasan = ringkasan;
+        _zonaLoaded = true;
         _loading = false;
       });
     }
+  }
+
+  /// Nilai sensor hanya ditampilkan jika server dapat dihubungi dan sensor tersedia.
+  String _fmtSensor(double? nilai, String satuan) {
+    final s = _sensor;
+    if (s == null || !s.tersedia || nilai == null) return '--';
+    return '${nilai.toStringAsFixed(1)}$satuan';
+  }
+
+  String get _statusZona {
+    if (!_zonaLoaded) return 'Memuat data zona...';
+    final s = _sensor;
+    if (s == null) return 'Server offline. Data sensor tidak bisa dimuat.';
+    if (!s.tersedia) return s.pesan ?? 'Data sensor belum tersedia.';
+    final umur = s.umurMenit;
+    if (umur == null) return 'Data sensor Zona A tersedia.';
+    return 'Data sensor Zona A diterima ${umur.round()} menit lalu.';
+  }
+
+  String get _durasiSiram {
+    final r = _ringkasan;
+    return r == null ? '--' : '${r.totalDurasiMenit} mnt';
+  }
+
+  /// Total curah hujan dari data Open-Meteo pada rentang tab yang dipilih.
+  String get _curahHujan {
+    final w = _windowWeather;
+    if (w.isEmpty) return '--';
+    final total = w.fold<double>(0, (sum, p) => sum + p.precipitation);
+    return '${total.toStringAsFixed(1)} mm';
   }
 
   String _fmtTime(DateTime t) => _selectedTab == 0
@@ -381,35 +425,19 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // Status data zona dari backend
+                  Text(_statusZona,
+                      style: GoogleFonts.spaceGrotesk(
+                          fontSize: 11, color: AppColors.textSecondary)),
+                  const SizedBox(height: 8),
+
                   // Summary stats
                   Row(
                     children: [
-                      _buildStatCard('🌡️', '30.1°C', 'Suhu Rata²'),
-                      _buildStatCard('💧', '62.4%', 'Kelembaban'),
-                      _buildStatCard('🌧️', '0.0 mm', 'Curah Hujan'),
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          border: Border.all(color: Colors.black, width: 1.5),
-                          borderRadius: BorderRadius.circular(10),
-                          boxShadow: const [
-                            BoxShadow(color: Colors.black, offset: Offset(2, 2), blurRadius: 0)
-                          ],
-                        ),
-                        child: Column(
-                          children: [
-                            const Text('💦', style: TextStyle(fontSize: 18)),
-                            const SizedBox(height: 4),
-                            Text('128 L',
-                                style: GoogleFonts.spaceGrotesk(
-                                    fontSize: 13, fontWeight: FontWeight.w800)),
-                            Text('Total Air',
-                                style: GoogleFonts.spaceGrotesk(
-                                    fontSize: 9, color: AppColors.textSecondary)),
-                          ],
-                        ),
-                      ),
+                      _buildStatCard('🌡️', _fmtSensor(_sensor?.suhuUdara, '°C'), 'Suhu Udara'),
+                      _buildStatCard('💧', _fmtSensor(_sensor?.kelembabanUdara, '%'), 'Kelemb. Udara'),
+                      _buildStatCard('🌧️', _curahHujan, 'Hujan ${_tabs[_selectedTab]}'),
+                      _buildStatCard('💦', _durasiSiram, 'Durasi siram 30 hari'),
                     ],
                   ),
                   const SizedBox(height: 16),

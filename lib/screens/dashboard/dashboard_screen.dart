@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -7,7 +9,9 @@ import 'package:jaga_tani/core/constants/app_constants.dart';
 import 'package:jaga_tani/core/theme/app_colors.dart';
 import 'package:jaga_tani/data/services/mqtt_service.dart';
 import 'package:jaga_tani/data/services/notification_service.dart';
+import 'package:jaga_tani/data/services/profil_service.dart';
 import 'package:jaga_tani/data/services/weather_service.dart';
+import 'package:jaga_tani/data/services/zona_service.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -23,6 +27,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   late final MqttService _mqtt;
   late final NotificationService _notifService;
 
+  // Data Zona A dari backend (null = server tidak bisa dihubungi)
+  LahanInfo? _lahan;
+  SensorTerbaru? _sensor;
+  RingkasanLaporan? _ringkasan;
+  bool _zonaMemuat = true;
+  bool _zonaSedangDimuat = false;
+  Timer? _zonaTimer;
+  String _namaPengguna = '';
+
   @override
   void initState() {
     super.initState();
@@ -34,6 +47,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _notifService = NotificationService();
     _notifService.addListener(_onServiceUpdate);
     _loadWeather();
+    _loadZona();
+    _zonaTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      if (mounted) _loadZona();
+    });
   }
 
   void _onServiceUpdate() {
@@ -57,6 +74,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _maybeNotifyForecast(w);
   }
 
+  Future<T?> _aman<T>(Future<T?> f) async {
+    try {
+      return await f;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _loadZona() async {
+    if (_zonaSedangDimuat) return;
+    _zonaSedangDimuat = true;
+    final lahanF = _aman(ZonaService.fetchZonaAktif());
+    final sensorF = _aman(ZonaService.fetchSensorTerbaru());
+    final ringkasanF = _aman(ZonaService.fetchRingkasan(hari: 7));
+    final lahan = await lahanF;
+    final sensor = await sensorF;
+    final ringkasan = await ringkasanF;
+    _zonaSedangDimuat = false;
+    final profil = await ProfilService.muat();
+    if (!mounted) return;
+    setState(() {
+      _namaPengguna = profil.nama.trim();
+      _lahan = lahan;
+      _sensor = sensor;
+      _ringkasan = ringkasan;
+      _zonaMemuat = false;
+    });
+  }
+
+  Future<void> _muatUlangSemua() async {
+    await Future.wait([_loadZona(), _loadWeather()]);
+  }
+
   void _maybeNotifyForecast(WeatherData w) {
     if (w.nextRainTime == null) return;
     final now = DateTime.now();
@@ -71,10 +121,90 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    _zonaTimer?.cancel();
     _mqtt.removeListener(_onMqttUpdate);
     _notifService.removeListener(_onServiceUpdate);
     super.dispose();
   }
+
+  // ── Helper data Zona A ────────────────────────────────────────────────────
+  bool get _sensorOk {
+    final s = _sensor;
+    return s != null && s.tersedia;
+  }
+
+  bool _adaNilai(double? v) => _sensorOk && v != null;
+
+  String _angkaSensor(double? v, String satuan) {
+    if (v == null || !_sensorOk) return '--';
+    return '${v.toStringAsFixed(1)}$satuan';
+  }
+
+  /// Catatan pengganti nilai sensor. Null jika sensor sudah tersedia.
+  String? get _catatanSensor {
+    if (_zonaMemuat) return 'Memuat...';
+    final s = _sensor;
+    if (s == null) return 'Server offline';
+    if (!s.tersedia) return s.pesan ?? 'Data belum tersedia';
+    return null;
+  }
+
+  String get _teksUmurSensor {
+    if (_zonaMemuat) return 'Memuat data sensor...';
+    final s = _sensor;
+    if (s == null) return 'Server offline';
+    if (!s.tersedia) return s.pesan ?? 'Data belum tersedia';
+    final u = s.umurMenit;
+    if (u == null) return 'Waktu sensor tidak diketahui';
+    if (u < 1) return 'Sensor baru saja diperbarui';
+    return 'Sensor ${u.round()} menit lalu';
+  }
+
+  /// Status kelembaban tanah berdasarkan sensor dan ambang siram dari backend.
+  _StatusTanah _statusTanah() {
+    final grey = Colors.grey.shade600;
+    if (_zonaMemuat) {
+      return _StatusTanah(teks: 'Memuat...', warna: grey);
+    }
+    final s = _sensor;
+    if (s == null) {
+      return _StatusTanah(teks: 'Server offline', warna: AppColors.danger);
+    }
+    if (!s.tersedia || s.kelembabanTanah == null) {
+      return _StatusTanah(teks: 'Data belum tersedia', warna: grey);
+    }
+    final double ambang = _lahan?.ambangSiram ?? 0;
+    if (ambang <= 0) {
+      return _StatusTanah(teks: 'Ambang belum tersedia', warna: grey);
+    }
+    if (s.kelembabanTanah! < ambang) {
+      return _StatusTanah(
+        teks: '⚠️ Perlu Siram',
+        warna: AppColors.warning,
+        kering: true,
+      );
+    }
+    return _StatusTanah(
+      teks: '✅ Cukup Lembap',
+      warna: AppColors.success,
+      kering: false,
+    );
+  }
+
+  String _formatWaktu(String raw) {
+    final t = DateTime.tryParse(raw);
+    if (t == null) return raw.isEmpty ? '-' : raw;
+    final lokal = t.toLocal();
+    final selisih = DateTime.now().difference(lokal);
+    if (selisih.inMinutes < 1) return 'Baru saja';
+    if (selisih.inMinutes < 60) return '${selisih.inMinutes} menit lalu';
+    if (selisih.inHours < 24) return '${selisih.inHours} jam lalu';
+    final jam = lokal.hour.toString().padLeft(2, '0');
+    final menit = lokal.minute.toString().padLeft(2, '0');
+    return '${lokal.day}/${lokal.month} $jam:$menit';
+  }
+
+  String _kapital(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
   // ── Nav items ──────────────────────────────────────────────────────────────
   final List<_NavItem> _navItems = const [
@@ -126,33 +256,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
           // ── Scrollable Body ────────────────────────────────────────────────
           Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildHealthScoreCard(),
-                  const SizedBox(height: 16),
-                  _buildAIRecommendationBanner(context),
-                  const SizedBox(height: 20),
-                  _buildGatewayStatusBar(),
-                  const SizedBox(height: 20),
-                  _buildSectionTitle('Sensor Real-Time (IoT HiveMQ)'),
-                  const SizedBox(height: 12),
-                  _buildSensorGrid(),
-                  const SizedBox(height: 20),
-                  _buildSectionTitle('Status Zona Lahan'),
-                  const SizedBox(height: 12),
-                  _buildZoneScroll(context),
-                  const SizedBox(height: 20),
-                  _buildSectionTitle('Aksi Cepat'),
-                  const SizedBox(height: 12),
-                  _buildQuickActions(context),
-                  const SizedBox(height: 20),
-                  _buildSectionTitle('Aktivitas Terakhir'),
-                  const SizedBox(height: 12),
-                  _buildRecentActivity(),
-                ],
+            child: RefreshIndicator(
+              onRefresh: _muatUlangSemua,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildHealthScoreCard(),
+                    const SizedBox(height: 16),
+                    _buildAIRecommendationBanner(context),
+                    const SizedBox(height: 20),
+                    _buildGatewayStatusBar(),
+                    const SizedBox(height: 20),
+                    _buildSectionTitle('Sensor Real-Time Zona A'),
+                    const SizedBox(height: 12),
+                    _buildSensorGrid(),
+                    const SizedBox(height: 20),
+                    _buildSectionTitle('Status Zona Lahan'),
+                    const SizedBox(height: 12),
+                    _buildZoneScroll(context),
+                    const SizedBox(height: 20),
+                    _buildSectionTitle('Aksi Cepat'),
+                    const SizedBox(height: 12),
+                    _buildQuickActions(context),
+                    const SizedBox(height: 20),
+                    _buildSectionTitle('Aktivitas Terakhir'),
+                    const SizedBox(height: 12),
+                    _buildRecentActivity(),
+                  ],
+                ),
               ),
             ),
           ),
@@ -185,7 +319,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Halo, Pak Budi! 👋',
+                          _namaPengguna.isEmpty ? 'Halo, Petani! 👋' : 'Halo, $_namaPengguna! 👋',
                           style: GoogleFonts.spaceGrotesk(
                             fontSize: 20,
                             fontWeight: FontWeight.w800,
@@ -265,7 +399,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     alignment: Alignment.center,
                     child: Text(
-                      'B',
+                      _namaPengguna.isEmpty
+                          ? '?'
+                          : String.fromCharCode(_namaPengguna.runes.first).toUpperCase(),
                       style: GoogleFonts.spaceGrotesk(
                         fontSize: 18,
                         fontWeight: FontWeight.w900,
@@ -331,8 +467,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   // ══════════════════════════════════════════════════════════════════════════
   // HEALTH SCORE CARD
+  // Skor kesehatan tidak dihitung oleh backend, jadi ditampilkan "--".
   // ══════════════════════════════════════════════════════════════════════════
   Widget _buildHealthScoreCard() {
+    final st = _statusTanah();
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -375,7 +513,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: AppColors.warning,
+                  color: st.warna,
                   border: Border.all(color: AppColors.border, width: 1.5),
                   borderRadius: BorderRadius.circular(20),
                   boxShadow: const [
@@ -386,7 +524,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                 ),
                 child: Text(
-                  '⚠️ Perlu Perhatian',
+                  st.teks,
                   style: GoogleFonts.spaceGrotesk(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -402,7 +540,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             textBaseline: TextBaseline.alphabetic,
             children: [
               Text(
-                '74',
+                '--',
                 style: GoogleFonts.spaceGrotesk(
                   fontSize: 56,
                   fontWeight: FontWeight.w900,
@@ -410,35 +548,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   height: 1,
                 ),
               ),
-              const SizedBox(width: 4),
-              Text(
-                '/100',
-                style: GoogleFonts.spaceGrotesk(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textSecondary,
-                ),
-              ),
               const Spacer(),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text('Skor Kesehatan Lahan',
-                      style: GoogleFonts.spaceGrotesk(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textSecondary)),
-                  Text('Diperbarui baru saja',
-                      style: GoogleFonts.spaceGrotesk(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w500,
-                          color: AppColors.textSecondary)),
-                ],
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text('Skor Kesehatan Lahan',
+                        textAlign: TextAlign.end,
+                        style: GoogleFonts.spaceGrotesk(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary)),
+                    Text(_teksUmurSensor,
+                        textAlign: TextAlign.end,
+                        style: GoogleFonts.spaceGrotesk(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w500,
+                            color: AppColors.textSecondary)),
+                  ],
+                ),
               )
             ],
           ),
           const SizedBox(height: 14),
-          // Custom Neubrutalism progress bar
+          // Custom Neubrutalism progress bar (kosong: skor belum tersedia)
           Container(
             height: 20,
             decoration: BoxDecoration(
@@ -446,34 +579,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               border: Border.all(color: AppColors.border, width: 2),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: Stack(
-                children: [
-                  FractionallySizedBox(
-                    widthFactor: 0.74,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.accent,
-                        borderRadius: const BorderRadius.horizontal(
-                            left: Radius.circular(4)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ),
           const SizedBox(height: 8),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text('0',
-                  style: GoogleFonts.spaceGrotesk(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textSecondary)),
-              Text('Optimal: ≥ 80',
                   style: GoogleFonts.spaceGrotesk(
                       fontSize: 10,
                       fontWeight: FontWeight.w600,
@@ -494,6 +605,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // AI RECOMMENDATION BANNER
   // ══════════════════════════════════════════════════════════════════════════
   Widget _buildAIRecommendationBanner(BuildContext context) {
+    final st = _statusTanah();
+    final s = _sensor;
+    final k = s?.kelembabanTanah;
+    final double ambang = _lahan?.ambangSiram ?? 0;
+
+    final String teks;
+    if (st.kering == true && k != null) {
+      teks =
+          'Zona A perlu irigasi! Kelembaban tanah ${k.toStringAsFixed(1)}% di bawah ambang siram ${ambang.toStringAsFixed(0)}%. Segera aktifkan sistem irigasi untuk mencegah stres pada tanaman.';
+    } else if (st.kering == false && k != null) {
+      teks =
+          'Kelembaban tanah Zona A ${k.toStringAsFixed(1)}%, di atas ambang siram. Belum ada peringatan.';
+    } else {
+      teks = 'Belum ada peringatan untuk Zona A. ${st.teks}.';
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: AppColors.accent,
@@ -544,7 +671,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 10),
           Text(
-            'Zona A perlu irigasi! Kelembaban tanah 45% di bawah batas optimal. Segera aktifkan sistem irigasi untuk mencegah stres pada tanaman padi.',
+            teks,
             style: GoogleFonts.spaceGrotesk(
               fontSize: 13,
               fontWeight: FontWeight.w600,
@@ -702,10 +829,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // SENSOR GRID (REAL-TIME ZIGBEE SENSORS - KELEMBAPAN & HUJAN)
+  // SENSOR GRID (DATA ZONA A DARI BACKEND, HUJAN DARI OPEN-METEO)
   // ══════════════════════════════════════════════════════════════════════════
   Widget _buildSensorGrid() {
-    final bool isMoistWarning = _mqtt.soilHumidity < 50.0;
+    final s = _sensor;
+    final st = _statusTanah();
+    final kering = st.kering;
     final w = _weather;
     final bool isRainingNow = (w?.precipitation ?? 0) > 0.1;
 
@@ -713,11 +842,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _SensorData(
         emoji: '💧',
         label: 'Kelembaban Tanah',
-        value: '${_mqtt.soilHumidity.toStringAsFixed(1)}%',
+        value: _angkaSensor(s?.kelembabanTanah, '%'),
         color: AppColors.sensorHumid,
-        status: isMoistWarning ? 'Kering' : 'Optimal',
-        statusColor: isMoistWarning ? AppColors.warning : AppColors.success,
-        isWarning: isMoistWarning,
+        status: kering == null ? st.teks : (kering ? 'Kering' : 'Optimal'),
+        statusColor: kering == null
+            ? Colors.grey.shade600
+            : (kering ? AppColors.warning : AppColors.success),
+        isWarning: kering == true,
       ),
       _SensorData(
         emoji: isRainingNow ? '🌧️' : '☀️',
@@ -729,27 +860,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       _SensorData(
         emoji: '🌬️',
-        label: 'Kelembaban Udara (Open-Meteo)',
-        value: w == null ? '—' : '${w.humidity}%',
+        label: 'Kelembaban Udara',
+        value: _angkaSensor(s?.kelembabanUdara, '%'),
         color: const Color(0xFF009688),
-        status: w == null ? 'Memuat...' : 'Open-Meteo',
-        statusColor: AppColors.success,
+        status: _adaNilai(s?.kelembabanUdara)
+            ? 'Sensor IoT'
+            : (_catatanSensor ?? 'Tidak ada nilai'),
+        statusColor: _adaNilai(s?.kelembabanUdara)
+            ? AppColors.success
+            : Colors.grey.shade600,
       ),
       _SensorData(
         emoji: '🌡️',
-        label: 'Suhu (Open-Meteo)',
-        value: w == null ? '—' : '${w.temperature.toStringAsFixed(1)}°C',
+        label: 'Suhu Udara',
+        value: _angkaSensor(s?.suhuUdara, '°C'),
         color: AppColors.sensorTemp,
-        status: w == null ? 'Memuat...' : 'Open-Meteo',
-        statusColor: AppColors.success,
+        status: _adaNilai(s?.suhuUdara)
+            ? 'Sensor IoT'
+            : (_catatanSensor ?? 'Tidak ada nilai'),
+        statusColor: _adaNilai(s?.suhuUdara)
+            ? AppColors.success
+            : Colors.grey.shade600,
       ),
       _SensorData(
-        emoji: '⚡',
-        label: 'Pompa Irigasi (LED)',
-        value: isMoistWarning ? 'AKTIF (ON)' : 'STANDBY (OFF)',
-        color: isMoistWarning ? AppColors.warning : const Color(0xFF4CAF50),
-        status: isMoistWarning ? 'Perlu Irigasi' : 'Otomatis',
-        statusColor: isMoistWarning ? AppColors.warning : AppColors.success,
+        emoji: '💦',
+        label: 'Kebutuhan Siram',
+        value: kering == null ? '--' : (kering ? 'PERLU' : 'CUKUP'),
+        color: kering == true ? AppColors.warning : const Color(0xFF4CAF50),
+        status: kering == null ? st.teks : (kering ? 'Perlu Irigasi' : 'Tidak Perlu'),
+        statusColor: kering == null
+            ? Colors.grey.shade600
+            : (kering ? AppColors.warning : AppColors.success),
+        isWarning: kering == true,
       ),
     ];
 
@@ -858,39 +1000,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // ZONE STATUS – HORIZONTAL SCROLL
+  // ZONE STATUS – HORIZONTAL SCROLL (HANYA ZONA A)
   // ══════════════════════════════════════════════════════════════════════════
   Widget _buildZoneScroll(BuildContext context) {
+    final st = _statusTanah();
+    final kering = st.kering;
+    final pill = kering == null ? st.teks : (kering ? 'Rendah' : 'Optimal');
+    final warna = kering == null
+        ? Colors.grey.shade600
+        : (kering ? AppColors.warning : AppColors.success);
+
     final zones = [
       _ZoneData(
-        name: 'Zona A',
-        crop: 'Padi',
-        area: '1.5 Ha',
-        humidity: 45,
-        status: 'Rendah',
-        statusColor: AppColors.warning,
-        accentColor: AppColors.warning,
-        pumpOn: false,
-      ),
-      _ZoneData(
-        name: 'Zona B',
-        crop: 'Jagung',
-        area: '0.8 Ha',
-        humidity: 68,
-        status: 'Optimal',
-        statusColor: AppColors.success,
-        accentColor: AppColors.success,
-        pumpOn: true,
-      ),
-      _ZoneData(
-        name: 'Zona C',
-        crop: 'Cabai',
-        area: '0.5 Ha',
-        humidity: 82,
-        status: 'Perhatian',
-        statusColor: AppColors.warning,
-        accentColor: AppColors.sensorPh,
-        pumpOn: false,
+        name: _lahan?.nama ?? 'Zona A',
+        crop: _lahan?.tanaman ?? '-',
+        humidityText: _angkaSensor(_sensor?.kelembabanTanah, '%'),
+        status: pill,
+        statusColor: warna,
+        accentColor: warna,
       ),
     ];
 
@@ -936,62 +1063,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        z.name,
-                        style: GoogleFonts.spaceGrotesk(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      const Spacer(),
-                      // Pump indicator
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 5, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: z.pumpOn
-                              ? AppColors.success.withOpacity(0.15)
-                              : Colors.grey.shade100,
-                          border: Border.all(
-                              color: z.pumpOn
-                                  ? AppColors.success
-                                  : Colors.grey.shade400,
-                              width: 1),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          z.pumpOn ? 'ON' : 'OFF',
-                          style: GoogleFonts.spaceGrotesk(
-                            fontSize: 8,
-                            fontWeight: FontWeight.w800,
-                            color: z.pumpOn
-                                ? AppColors.success
-                                : Colors.grey.shade500,
-                          ),
-                        ),
-                      ),
-                    ],
+                  Text(
+                    z.name,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '${z.crop} • ${z.area}',
+                    z.crop,
                     style: GoogleFonts.spaceGrotesk(
                       fontSize: 11,
                       color: AppColors.textSecondary,
                       fontWeight: FontWeight.w500,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 10),
-                  Text(
-                    '${z.humidity}%',
-                    style: GoogleFonts.spaceGrotesk(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w900,
-                      color: z.statusColor,
-                      height: 1,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      z.humidityText,
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                        color: z.statusColor,
+                        height: 1,
+                      ),
                     ),
                   ),
                   Text(
@@ -1015,13 +1119,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 color: z.statusColor, width: 1),
                             borderRadius: BorderRadius.circular(4),
                           ),
-                          child: Text(
-                            z.status,
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.spaceGrotesk(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                              color: z.statusColor,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              z.status,
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.spaceGrotesk(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                                color: z.statusColor,
+                              ),
                             ),
                           ),
                         ),
@@ -1134,29 +1241,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // RECENT ACTIVITY
+  // RECENT ACTIVITY (RIWAYAT NYATA DARI BACKEND, 7 HARI, MAKS 5)
   // ══════════════════════════════════════════════════════════════════════════
   Widget _buildRecentActivity() {
-    final activities = [
-      _Activity(
-        emoji: '✅',
-        desc: 'Irigasi Zona B selesai - 35 menit',
-        time: '2 jam lalu',
-        color: AppColors.success,
-      ),
-      _Activity(
-        emoji: '🧠',
-        desc: 'AI Rekomendasi: Waspada potensi hujan Zona A',
-        time: '5 jam lalu',
-        color: const Color(0xFF1976D2),
-      ),
-      _Activity(
-        emoji: '⚠️',
-        desc: 'Kelembaban Zona A turun ke 45%',
-        time: '6 jam lalu',
-        color: AppColors.warning,
-      ),
-    ];
+    final r = _ringkasan;
+    final daftar = (r?.riwayat ?? const <AksiLaporan>[]).take(5).toList();
+
+    final Widget isi;
+    if (_zonaMemuat) {
+      isi = _pesanKosong('Memuat aktivitas...');
+    } else if (r == null) {
+      isi = _pesanKosong('Server offline');
+    } else if (daftar.isEmpty) {
+      isi = _pesanKosong('Belum ada aktivitas');
+    } else {
+      isi = Column(
+        children: daftar.asMap().entries.map((e) {
+          final isLast = e.key == daftar.length - 1;
+          return Column(
+            children: [
+              _barisAktivitas(e.value),
+              if (!isLast)
+                Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: AppColors.border.withOpacity(0.15)),
+            ],
+          );
+        }).toList(),
+      );
+    }
 
     return Container(
       decoration: BoxDecoration(
@@ -1168,67 +1282,76 @@ class _DashboardScreenState extends State<DashboardScreen> {
               color: AppColors.border, offset: Offset(4, 4), blurRadius: 0),
         ],
       ),
-      child: Column(
-        children: activities.asMap().entries.map((e) {
-          final a = e.value;
-          final isLast = e.key == activities.length - 1;
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 12),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: a.color.withOpacity(0.12),
-                        border: Border.all(color: a.color, width: 1.5),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(a.emoji,
-                          style: const TextStyle(fontSize: 16)),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            a.desc,
-                            style: GoogleFonts.spaceGrotesk(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            a.time,
-                            style: GoogleFonts.spaceGrotesk(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Iconsax.arrow_right_3,
-                        size: 14, color: AppColors.textSecondary),
-                  ],
+      child: isi,
+    );
+  }
+
+  Widget _pesanKosong(String teks) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+      child: Text(
+        teks,
+        style: GoogleFonts.spaceGrotesk(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textSecondary,
+        ),
+      ),
+    );
+  }
+
+  Widget _barisAktivitas(AksiLaporan a) {
+    final judul = a.adalahPupuk
+        ? 'Pemupukan${a.jenisPupuk != null ? ' (${a.jenisPupuk})' : ''}'
+        : (a.jenis.isEmpty ? 'Aksi' : _kapital(a.jenis));
+    final detail = a.durasiMenit != null ? ' - ${a.durasiMenit} menit' : '';
+    final status = a.status.isEmpty ? '-' : a.status;
+    const color = AppColors.primary;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.12),
+              border: Border.all(color: color, width: 1.5),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            alignment: Alignment.center,
+            child: Text(a.adalahPupuk ? '💊' : '🚿',
+                style: const TextStyle(fontSize: 16)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$judul$detail',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
-              ),
-              if (!isLast)
-                Divider(
-                    height: 1,
-                    thickness: 1,
-                    color: AppColors.border.withOpacity(0.15)),
-            ],
-          );
-        }).toList(),
+                const SizedBox(height: 2),
+                Text(
+                  '${_formatWaktu(a.waktu)} • Status: $status',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Icon(Iconsax.arrow_right_3,
+              size: 14, color: AppColors.textSecondary),
+        ],
       ),
     );
   }
@@ -1356,6 +1479,14 @@ class _NavItem {
       required this.route});
 }
 
+class _StatusTanah {
+  final String teks;
+  final Color warna;
+  /// true = kering (di bawah ambang), false = cukup, null = belum bisa dinilai
+  final bool? kering;
+  const _StatusTanah({required this.teks, required this.warna, this.kering});
+}
+
 class _SensorData {
   final String emoji;
   final String label;
@@ -1378,21 +1509,17 @@ class _SensorData {
 class _ZoneData {
   final String name;
   final String crop;
-  final String area;
-  final int humidity;
+  final String humidityText;
   final String status;
   final Color statusColor;
   final Color accentColor;
-  final bool pumpOn;
   const _ZoneData({
     required this.name,
     required this.crop,
-    required this.area,
-    required this.humidity,
+    required this.humidityText,
     required this.status,
     required this.statusColor,
     required this.accentColor,
-    required this.pumpOn,
   });
 }
 
@@ -1402,16 +1529,4 @@ class _QuickAction {
   final String route;
   const _QuickAction(
       {required this.emoji, required this.label, required this.route});
-}
-
-class _Activity {
-  final String emoji;
-  final String desc;
-  final String time;
-  final Color color;
-  const _Activity(
-      {required this.emoji,
-      required this.desc,
-      required this.time,
-      required this.color});
 }

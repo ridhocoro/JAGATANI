@@ -7,6 +7,83 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:jaga_tani/core/theme/app_colors.dart';
+import 'package:jaga_tani/data/services/zona_service.dart';
+
+const List<String> _namaBulan = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
+];
+const List<String> _namaHari = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+const String _jenisPenyiraman = 'pompa_irigasi';
+const String _jenisPupuk = 'pupuk';
+
+String _labelJenis(String jenis) {
+  switch (jenis) {
+    case _jenisPenyiraman:
+      return 'Penyiraman';
+    case _jenisPupuk:
+      return 'Pemupukan';
+    default:
+      return jenis.isEmpty ? '-' : jenis;
+  }
+}
+
+String _formatDurasi(int menit) {
+  if (menit < 60) return '$menit mnt';
+  return '${menit ~/ 60}j ${menit % 60}m';
+}
+
+String _formatWaktu(String raw) {
+  final t = DateTime.tryParse(raw);
+  if (t == null) return raw.isEmpty ? '-' : raw;
+  final l = t.toLocal();
+  final tanggal = '${l.day.toString().padLeft(2, '0')} ${_namaBulan[l.month - 1]} ${l.year}';
+  final jam = '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
+  return '$tanggal $jam';
+}
+
+/// Detail singkat satu aksi: dosis pupuk, atau durasi penyiraman.
+String _detailAksi(AksiLaporan aksi) {
+  if (aksi.adalahPupuk) {
+    final bagian = [aksi.jenisPupuk, aksi.dosis]
+        .where((e) => e != null && e.isNotEmpty)
+        .join(' • ');
+    return bagian.isEmpty ? '-' : bagian;
+  }
+  final menit = aksi.durasiMenit;
+  return menit == null ? '-' : _formatDurasi(menit);
+}
+
+class _DurasiHarian {
+  final List<String> labels;
+  final List<double> nilai;
+  const _DurasiHarian(this.labels, this.nilai);
+}
+
+/// Total durasi penyiraman (menit) per hari untuk 7 hari terakhir, dari riwayat nyata.
+_DurasiHarian _hitungDurasiHarian(List<AksiLaporan> riwayat, {int jumlahHari = 7}) {
+  final now = DateTime.now();
+  final awal = DateTime(now.year, now.month, now.day);
+  final tanggal = List.generate(
+    jumlahHari,
+    (i) => awal.subtract(Duration(days: jumlahHari - 1 - i)),
+  );
+  final nilai = List<double>.filled(jumlahHari, 0);
+  for (final a in riwayat) {
+    final menit = a.durasiMenit;
+    if (a.jenis != _jenisPenyiraman || menit == null) continue;
+    final t = DateTime.tryParse(a.waktu);
+    if (t == null) continue;
+    final l = t.toLocal();
+    final idx = tanggal.indexWhere(
+      (h) => h.year == l.year && h.month == l.month && h.day == l.day,
+    );
+    if (idx >= 0) nilai[idx] += menit.toDouble();
+  }
+  return _DurasiHarian(
+    tanggal.map((d) => _namaHari[d.weekday - 1]).toList(),
+    nilai,
+  );
+}
 
 class ReportScreen extends StatefulWidget {
   const ReportScreen({super.key});
@@ -16,71 +93,27 @@ class ReportScreen extends StatefulWidget {
 }
 
 class _ReportScreenState extends State<ReportScreen> {
-  int _selectedMonthIndex = 9; // Oktober selected by default
+  bool _memuat = true;
+  RingkasanLaporan? _ringkasan;
+  LahanInfo? _lahan;
 
-  final List<String> _months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
-  ];
-
-  final List<Map<String, dynamic>> _summaryCards = [
-    {
-      'icon': '💧',
-      'label': 'Air Digunakan',
-      'value': '2.840 L',
-      'subtitle': '-12% dari bulan lalu',
-      'subtitleColor': Color(0xFF4CAF50),
-    },
-    {
-      'icon': '💊',
-      'label': 'Pupuk Diberikan',
-      'value': '87 kg',
-      'subtitle': '+5% dari bulan lalu',
-      'subtitleColor': Color(0xFFFF6B35),
-    },
-    {
-      'icon': '⏱️',
-      'label': 'Jam Irigasi',
-      'value': '48j 20m',
-      'subtitle': 'Total bulan ini',
-      'subtitleColor': Color(0xFF555555),
-    },
-    {
-      'icon': '🌾',
-      'label': 'Est. Hasil Panen',
-      'value': '4.2 ton/Ha',
-      'subtitle': 'Estimasi saat ini',
-      'subtitleColor': Color(0xFF555555),
-    },
-  ];
-
-  final List<double> _waterData = [410, 480, 350, 520, 390, 460, 430];
-  final List<String> _dayLabels = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
-
-  final List<Map<String, dynamic>> _zoneData = [
-    {'zona': 'Zona A', 'tanaman': 'Padi', 'luas': '1.5 Ha', 'air': '1.420 L', 'pupuk': '45 kg', 'skor': 74},
-    {'zona': 'Zona B', 'tanaman': 'Jagung', 'luas': '0.8 Ha', 'air': '890 L', 'pupuk': '28 kg', 'skor': 89},
-    {'zona': 'Zona C', 'tanaman': 'Cabai', 'luas': '0.5 Ha', 'air': '530 L', 'pupuk': '14 kg', 'skor': 82},
-  ];
-
-  final List<Map<String, dynamic>> _irrigationLog = [
-    {'tanggal': '09 Okt 2026', 'zona': 'Zona A', 'durasi': '45 menit', 'volume': '420 L', 'status': 'Selesai'},
-    {'tanggal': '08 Okt 2026', 'zona': 'Zona B', 'durasi': '30 menit', 'volume': '280 L', 'status': 'Selesai'},
-    {'tanggal': '07 Okt 2026', 'zona': 'Zona A & B', 'durasi': '60 menit', 'volume': '540 L', 'status': 'Selesai'},
-    {'tanggal': '06 Okt 2026', 'zona': 'Zona C', 'durasi': '20 menit', 'volume': '190 L', 'status': 'Selesai'},
-    {'tanggal': '05 Okt 2026', 'zona': 'Zona A', 'durasi': '50 menit', 'volume': '460 L', 'status': 'Selesai'},
-  ];
-
-  List<FlSpot> _getActualHumiditySpots() {
-    final values = [
-      62, 64, 60, 58, 61, 65, 63, 67, 70, 68,
-      66, 64, 62, 60, 63, 65, 68, 70, 72, 69,
-      67, 65, 63, 61, 64, 66, 68, 71, 73, 70
-    ];
-    return List.generate(values.length, (i) => FlSpot(i.toDouble(), values[i].toDouble()));
+  @override
+  void initState() {
+    super.initState();
+    _muatData();
   }
 
-  List<FlSpot> _getTargetHumiditySpots() {
-    return List.generate(30, (i) => FlSpot(i.toDouble(), 65));
+  Future<void> _muatData() async {
+    final ringkasanF = ZonaService.fetchRingkasan();
+    final lahanF = ZonaService.fetchZonaAktif();
+    final ringkasan = await ringkasanF;
+    final lahan = await lahanF;
+    if (!mounted) return;
+    setState(() {
+      _ringkasan = ringkasan;
+      _lahan = lahan;
+      _memuat = false;
+    });
   }
 
   @override
@@ -127,77 +160,96 @@ class _ReportScreenState extends State<ReportScreen> {
         ),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildMonthSelector(),
-              const SizedBox(height: 16),
-              _buildSummaryCards(),
-              const SizedBox(height: 20),
-              _buildBarChart(),
-              const SizedBox(height: 20),
-              _buildLineChart(),
-              const SizedBox(height: 20),
-              _buildZonePerformanceTable(),
-              const SizedBox(height: 20),
-              _buildExportButton(),
-              const SizedBox(height: 20),
-              _buildIrrigationLog(),
-              const SizedBox(height: 20),
-            ],
-          ),
+          child: _buildIsi(),
         ),
       ),
     );
   }
 
-  // ─── Month Selector ──────────────────────────────────────────────────────────
-  Widget _buildMonthSelector() {
-    return SizedBox(
-      height: 44,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        itemCount: _months.length,
-        itemBuilder: (context, index) {
-          final isSelected = index == _selectedMonthIndex;
-          return GestureDetector(
-            onTap: () => setState(() => _selectedMonthIndex = index),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              margin: const EdgeInsets.only(right: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-              decoration: BoxDecoration(
-                color: isSelected ? AppColors.accent : AppColors.surface,
-                border: Border.all(color: Colors.black, width: 2),
-                borderRadius: BorderRadius.circular(8),
-                boxShadow: isSelected
-                    ? const [BoxShadow(color: Colors.black, offset: Offset(3, 3), blurRadius: 0)]
-                    : null,
-              ),
-              child: Text(
-                _months[index],
-                style: GoogleFonts.spaceGrotesk(
-                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                  fontSize: 14,
-                  color: Colors.black,
-                ),
+  Widget _buildIsi() {
+    if (_memuat) return _buildStatus('Memuat...');
+    final ringkasan = _ringkasan;
+    if (ringkasan == null) {
+      return _buildStatus(
+        'Server offline',
+        sub: 'Ketuk untuk mencoba lagi',
+        onTap: () {
+          setState(() => _memuat = true);
+          _muatData();
+        },
+      );
+    }
+    final harian = _hitungDurasiHarian(ringkasan.riwayat);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSummaryCards(ringkasan),
+        const SizedBox(height: 20),
+        _buildBarChart(harian),
+        const SizedBox(height: 20),
+        _buildLineChart(),
+        const SizedBox(height: 20),
+        _buildZonePerformanceTable(ringkasan),
+        const SizedBox(height: 20),
+        _buildExportButton(),
+        const SizedBox(height: 20),
+        _buildActivityLog(ringkasan.riwayat),
+        const SizedBox(height: 20),
+      ],
+    );
+  }
+
+  Widget _buildStatus(String judul, {String? sub, VoidCallback? onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          border: Border.all(color: Colors.black, width: 2),
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: const [BoxShadow(color: Colors.black, offset: Offset(4, 4), blurRadius: 0)],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              judul,
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
               ),
             ),
-          );
-        },
+            if (sub != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                sub,
+                style: GoogleFonts.spaceGrotesk(fontSize: 12, color: AppColors.textSecondary),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 
   // ─── Summary Cards ────────────────────────────────────────────────────────────
-  Widget _buildSummaryCards() {
+  Widget _buildSummaryCards(RingkasanLaporan r) {
+    final cards = <Map<String, String>>[
+      {'icon': '💧', 'label': 'Penyiraman', 'value': '${r.jumlahPenyiraman} kali'},
+      {'icon': '⏱️', 'label': 'Durasi Irigasi', 'value': _formatDurasi(r.totalDurasiMenit)},
+      {'icon': '💊', 'label': 'Pemupukan', 'value': '${r.jumlahPemupukan} kali'},
+    ];
+    final subtitle = '${r.hari} hari terakhir';
     return SizedBox(
       height: 120,
       child: ListView.builder(
         scrollDirection: Axis.horizontal,
-        itemCount: _summaryCards.length,
+        itemCount: cards.length,
         itemBuilder: (context, index) {
-          final card = _summaryCards[index];
+          final card = cards[index];
           return Container(
             width: 155,
             margin: const EdgeInsets.only(right: 12),
@@ -215,11 +267,11 @@ class _ReportScreenState extends State<ReportScreen> {
               children: [
                 Row(
                   children: [
-                    Text(card['icon'], style: const TextStyle(fontSize: 20)),
+                    Text(card['icon']!, style: const TextStyle(fontSize: 20)),
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
-                        card['label'],
+                        card['label']!,
                         style: GoogleFonts.spaceGrotesk(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
@@ -232,7 +284,7 @@ class _ReportScreenState extends State<ReportScreen> {
                 ),
                 const Spacer(),
                 Text(
-                  card['value'],
+                  card['value']!,
                   style: GoogleFonts.spaceGrotesk(
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
@@ -241,11 +293,11 @@ class _ReportScreenState extends State<ReportScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  card['subtitle'],
+                  subtitle,
                   style: GoogleFonts.spaceGrotesk(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
-                    color: card['subtitleColor'],
+                    color: AppColors.textSecondary,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -258,7 +310,11 @@ class _ReportScreenState extends State<ReportScreen> {
   }
 
   // ─── Bar Chart ────────────────────────────────────────────────────────────────
-  Widget _buildBarChart() {
+  Widget _buildBarChart(_DurasiHarian harian) {
+    final maks = harian.nilai.fold<double>(0, (p, e) => e > p ? e : p);
+    final adaData = maks > 0;
+    final interval = (maks / 4).ceilToDouble();
+
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -271,7 +327,7 @@ class _ReportScreenState extends State<ReportScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '💧 Pemakaian Air Harian (Liter)',
+            '💧 Durasi Penyiraman Harian (menit)',
             style: GoogleFonts.spaceGrotesk(
               fontSize: 15,
               fontWeight: FontWeight.w800,
@@ -287,100 +343,112 @@ class _ReportScreenState extends State<ReportScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          SizedBox(
-            height: 200,
-            child: BarChart(
-              BarChartData(
-                alignment: BarChartAlignment.spaceAround,
-                maxY: 600,
-                minY: 0,
-                barTouchData: BarTouchData(
-                  touchTooltipData: BarTouchTooltipData(
-                    getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                      return BarTooltipItem(
-                        '${rod.toY.toInt()} L',
-                        GoogleFonts.spaceGrotesk(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      );
-                    },
-                  ),
+          if (!adaData)
+            SizedBox(
+              height: 200,
+              child: Center(
+                child: Text(
+                  'Belum ada data',
+                  style: GoogleFonts.spaceGrotesk(fontSize: 13, color: AppColors.textSecondary),
                 ),
-                titlesData: FlTitlesData(
-                  show: true,
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      getTitlesWidget: (value, meta) {
-                        final idx = value.toInt();
-                        if (idx < 0 || idx >= _dayLabels.length) return const SizedBox();
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            _dayLabels[idx],
-                            style: GoogleFonts.spaceGrotesk(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
+              ),
+            )
+          else
+            SizedBox(
+              height: 200,
+              child: BarChart(
+                BarChartData(
+                  alignment: BarChartAlignment.spaceAround,
+                  maxY: interval * 4,
+                  minY: 0,
+                  barTouchData: BarTouchData(
+                    touchTooltipData: BarTouchTooltipData(
+                      getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                        return BarTooltipItem(
+                          '${rod.toY.toInt()} mnt',
+                          GoogleFonts.spaceGrotesk(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
                           ),
                         );
                       },
                     ),
                   ),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 40,
-                      getTitlesWidget: (value, meta) {
-                        if (value % 200 != 0) return const SizedBox();
-                        return Text(
-                          '${value.toInt()}',
-                          style: GoogleFonts.spaceGrotesk(fontSize: 10, color: AppColors.textSecondary),
-                        );
-                      },
+                  titlesData: FlTitlesData(
+                    show: true,
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        getTitlesWidget: (value, meta) {
+                          final idx = value.toInt();
+                          if (idx < 0 || idx >= harian.labels.length) return const SizedBox();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              harian.labels[idx],
+                              style: GoogleFonts.spaceGrotesk(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 40,
+                        interval: interval,
+                        getTitlesWidget: (value, meta) {
+                          return Text(
+                            '${value.toInt()}',
+                            style: GoogleFonts.spaceGrotesk(fontSize: 10, color: AppColors.textSecondary),
+                          );
+                        },
+                      ),
+                    ),
+                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  ),
+                  gridData: FlGridData(
+                    show: true,
+                    drawVerticalLine: false,
+                    horizontalInterval: interval,
+                    getDrawingHorizontalLine: (value) => FlLine(
+                      color: Colors.black12,
+                      strokeWidth: 1,
+                      dashArray: [4, 4],
                     ),
                   ),
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                ),
-                gridData: FlGridData(
-                  show: true,
-                  drawVerticalLine: false,
-                  horizontalInterval: 200,
-                  getDrawingHorizontalLine: (value) => FlLine(
-                    color: Colors.black12,
-                    strokeWidth: 1,
-                    dashArray: [4, 4],
-                  ),
-                ),
-                borderData: FlBorderData(show: false),
-                barGroups: List.generate(_waterData.length, (index) {
-                  return BarChartGroupData(
-                    x: index,
-                    barRods: [
-                      BarChartRodData(
-                        toY: _waterData[index],
-                        color: const Color(0xFF2196F3),
-                        width: 28,
-                        borderRadius: const BorderRadius.only(
-                          topLeft: Radius.circular(4),
-                          topRight: Radius.circular(4),
+                  borderData: FlBorderData(show: false),
+                  barGroups: List.generate(harian.nilai.length, (index) {
+                    return BarChartGroupData(
+                      x: index,
+                      barRods: [
+                        BarChartRodData(
+                          toY: harian.nilai[index],
+                          color: const Color(0xFF2196F3),
+                          width: 28,
+                          borderRadius: const BorderRadius.only(
+                            topLeft: Radius.circular(4),
+                            topRight: Radius.circular(4),
+                          ),
+                          borderSide: const BorderSide(color: Colors.black, width: 1.5),
                         ),
-                        borderSide: const BorderSide(color: Colors.black, width: 1.5),
-                      ),
-                    ],
-                  );
-                }),
+                      ],
+                    );
+                  }),
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
   }
 
-  // ─── Line Chart ───────────────────────────────────────────────────────────────
+  // ─── Line Chart (kelembaban tanah) ────────────────────────────────────────────
+  // Server hanya memberi nilai kelembaban terbaru, belum ada riwayat, jadi grafik tidak diisi.
   Widget _buildLineChart() {
     return Container(
       decoration: BoxDecoration(
@@ -401,99 +469,13 @@ class _ReportScreenState extends State<ReportScreen> {
               color: AppColors.textPrimary,
             ),
           ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              _buildLegendDot(const Color(0xFF2196F3), 'Aktual'),
-              const SizedBox(width: 12),
-              _buildLegendDash(AppColors.warning, 'Target (65%)'),
-            ],
-          ),
           const SizedBox(height: 16),
           SizedBox(
             height: 200,
-            child: LineChart(
-              LineChartData(
-                minY: 50,
-                maxY: 80,
-                minX: 0,
-                maxX: 29,
-                lineTouchData: LineTouchData(
-                  touchTooltipData: LineTouchTooltipData(
-                    getTooltipItems: (spots) => spots.map((spot) {
-                      return LineTooltipItem(
-                        '${spot.y.toStringAsFixed(2)}%',
-                        GoogleFonts.spaceGrotesk(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-                titlesData: FlTitlesData(
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      interval: 7,
-                      getTitlesWidget: (value, meta) {
-                        final labels = ['1 Okt', '8 Okt', '15 Okt', '22 Okt', '29 Okt'];
-                        final idx = (value / 7).round();
-                        if (idx < 0 || idx >= labels.length) return const SizedBox();
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(labels[idx],
-                              style: GoogleFonts.spaceGrotesk(fontSize: 10, color: AppColors.textSecondary)),
-                        );
-                      },
-                    ),
-                  ),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 36,
-                      interval: 10,
-                      getTitlesWidget: (value, meta) => Text(
-                        '${value.toInt()}%',
-                        style: GoogleFonts.spaceGrotesk(fontSize: 10, color: AppColors.textSecondary),
-                      ),
-                    ),
-                  ),
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                ),
-                gridData: FlGridData(
-                  show: true,
-                  drawVerticalLine: false,
-                  getDrawingHorizontalLine: (value) => FlLine(
-                    color: Colors.black12,
-                    strokeWidth: 1,
-                    dashArray: [4, 4],
-                  ),
-                ),
-                borderData: FlBorderData(show: false),
-                lineBarsData: [
-                  LineChartBarData(
-                    spots: _getActualHumiditySpots(),
-                    isCurved: true,
-                    color: const Color(0xFF2196F3),
-                    barWidth: 2.5,
-                    dotData: const FlDotData(show: false),
-                    belowBarData: BarAreaData(
-                      show: true,
-                      color: const Color(0xFF2196F3).withOpacity(0.12),
-                    ),
-                  ),
-                  LineChartBarData(
-                    spots: _getTargetHumiditySpots(),
-                    isCurved: false,
-                    color: AppColors.warning,
-                    barWidth: 2,
-                    dashArray: [6, 4],
-                    dotData: const FlDotData(show: false),
-                    belowBarData: BarAreaData(show: false),
-                  ),
-                ],
+            child: Center(
+              child: Text(
+                'Belum ada data',
+                style: GoogleFonts.spaceGrotesk(fontSize: 13, color: AppColors.textSecondary),
               ),
             ),
           ),
@@ -502,31 +484,10 @@ class _ReportScreenState extends State<ReportScreen> {
     );
   }
 
-  Widget _buildLegendDot(Color color, String label) {
-    return Row(
-      children: [
-        Container(
-          width: 10, height: 10,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 4),
-        Text(label, style: GoogleFonts.spaceGrotesk(fontSize: 11, color: AppColors.textSecondary)),
-      ],
-    );
-  }
-
-  Widget _buildLegendDash(Color color, String label) {
-    return Row(
-      children: [
-        Container(width: 14, height: 2.5, color: color),
-        const SizedBox(width: 4),
-        Text(label, style: GoogleFonts.spaceGrotesk(fontSize: 11, color: AppColors.textSecondary)),
-      ],
-    );
-  }
-
   // ─── Zone Performance Table ───────────────────────────────────────────────────
-  Widget _buildZonePerformanceTable() {
+  Widget _buildZonePerformanceTable(RingkasanLaporan r) {
+    final zona = _lahan;
+    const kolom = ['Zona', 'Tanaman', 'Siram', 'Durasi', 'Pupuk'];
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -553,96 +514,70 @@ class _ReportScreenState extends State<ReportScreen> {
             color: AppColors.primary,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
-              children: ['Zona', 'Tanaman', 'Luas', 'Air (L)', 'Pupuk', 'Skor']
-                  .asMap()
-                  .entries
-                  .map((e) => Expanded(
-                        flex: e.key == 0 ? 1 : (e.key == 5 ? 1 : 1),
-                        child: Text(
-                          e.value,
-                          style: GoogleFonts.spaceGrotesk(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                          textAlign: e.key == 0 ? TextAlign.left : TextAlign.center,
-                        ),
-                      ))
-                  .toList(),
+              children: [
+                for (var i = 0; i < kolom.length; i++)
+                  Expanded(
+                    child: Text(
+                      kolom[i],
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                      textAlign: i == 0 ? TextAlign.left : TextAlign.center,
+                    ),
+                  ),
+              ],
             ),
           ),
-          ..._zoneData.asMap().entries.map((entry) {
-            final idx = entry.key;
-            final zone = entry.value;
-            final isLast = idx == _zoneData.length - 1;
-            return Container(
-              decoration: BoxDecoration(
-                color: idx.isEven ? const Color(0xFFF8F8F0) : AppColors.surface,
-                border: isLast
-                    ? null
-                    : const Border(bottom: BorderSide(color: Colors.black12, width: 1)),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(zone['zona'],
-                        style: GoogleFonts.spaceGrotesk(fontSize: 11, fontWeight: FontWeight.w700)),
+          // Satu baris: Zona A
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    zona?.nama ?? '-',
+                    style: GoogleFonts.spaceGrotesk(fontSize: 11, fontWeight: FontWeight.w700),
                   ),
-                  Expanded(
-                    child: Text(zone['tanaman'],
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.spaceGrotesk(fontSize: 11)),
+                ),
+                Expanded(
+                  child: Text(
+                    zona?.tanaman ?? '-',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.spaceGrotesk(fontSize: 11),
                   ),
-                  Expanded(
-                    child: Text(zone['luas'],
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.spaceGrotesk(fontSize: 11)),
+                ),
+                Expanded(
+                  child: Text(
+                    '${r.jumlahPenyiraman}',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 11,
+                      color: const Color(0xFF2196F3),
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                  Expanded(
-                    child: Text(zone['air'],
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.spaceGrotesk(fontSize: 11, color: const Color(0xFF2196F3), fontWeight: FontWeight.w700)),
+                ),
+                Expanded(
+                  child: Text(
+                    _formatDurasi(r.totalDurasiMenit),
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.spaceGrotesk(fontSize: 11),
                   ),
-                  Expanded(
-                    child: Text(zone['pupuk'],
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.spaceGrotesk(fontSize: 11)),
+                ),
+                Expanded(
+                  child: Text(
+                    '${r.jumlahPemupukan}',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.spaceGrotesk(fontSize: 11),
                   ),
-                  Expanded(
-                    child: _buildScoreBadge(zone['skor']),
-                  ),
-                ],
-              ),
-            );
-          }),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 4),
         ],
-      ),
-    );
-  }
-
-  Widget _buildScoreBadge(int score) {
-    Color color;
-    if (score >= 85) {
-      color = AppColors.success;
-    } else if (score >= 70) {
-      color = AppColors.accent;
-    } else {
-      color = AppColors.warning;
-    }
-    return Center(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(
-          color: color,
-          border: Border.all(color: Colors.black, width: 1.5),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          '$score/100',
-          style: GoogleFonts.spaceGrotesk(fontSize: 10, fontWeight: FontWeight.w800),
-        ),
       ),
     );
   }
@@ -679,8 +614,8 @@ class _ReportScreenState extends State<ReportScreen> {
     );
   }
 
-  // ─── Irrigation Log ───────────────────────────────────────────────────────────
-  Widget _buildIrrigationLog() {
+  // ─── Riwayat Aksi ─────────────────────────────────────────────────────────────
+  Widget _buildActivityLog(List<AksiLaporan> riwayat) {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -694,7 +629,7 @@ class _ReportScreenState extends State<ReportScreen> {
           Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
-              'Riwayat Irigasi',
+              'Riwayat Aksi',
               style: GoogleFonts.spaceGrotesk(
                 fontSize: 15,
                 fontWeight: FontWeight.w800,
@@ -703,94 +638,116 @@ class _ReportScreenState extends State<ReportScreen> {
             ),
           ),
           const Divider(height: 1, color: Colors.black26),
-          ..._irrigationLog.asMap().entries.map((entry) {
-            final idx = entry.key;
-            final log = entry.value;
-            final isLast = idx == _irrigationLog.length - 1;
-            return GestureDetector(
-              onTap: () => _showIrrigationDetail(log),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  border: isLast
-                      ? null
-                      : const Border(bottom: BorderSide(color: Colors.black12)),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE3F2FD),
-                        border: Border.all(color: Colors.black, width: 1.5),
-                        borderRadius: BorderRadius.circular(8),
+          if (riwayat.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'Belum ada data',
+                style: GoogleFonts.spaceGrotesk(fontSize: 13, color: AppColors.textSecondary),
+              ),
+            )
+          else
+            ...riwayat.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final aksi = entry.value;
+              final isLast = idx == riwayat.length - 1;
+              final pupuk = aksi.adalahPupuk;
+              final detail = _detailAksi(aksi);
+              return GestureDetector(
+                onTap: () => _showAksiDetail(aksi),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  decoration: BoxDecoration(
+                    border: isLast
+                        ? null
+                        : const Border(bottom: BorderSide(color: Colors.black12)),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: pupuk ? const Color(0xFFFFF3E0) : const Color(0xFFE3F2FD),
+                          border: Border.all(color: Colors.black, width: 1.5),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Center(
+                          child: Text(
+                            pupuk ? '💊' : '💧',
+                            style: const TextStyle(fontSize: 18),
+                          ),
+                        ),
                       ),
-                      child: const Center(
-                        child: Text('💧', style: TextStyle(fontSize: 18)),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(
-                                log['zona'],
-                                style: GoogleFonts.spaceGrotesk(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: AppColors.success.withOpacity(0.15),
-                                  border: Border.all(color: AppColors.success, width: 1),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  log['status'],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  _labelJenis(aksi.jenis),
                                   style: GoogleFonts.spaceGrotesk(
-                                    fontSize: 10,
+                                    fontSize: 13,
                                     fontWeight: FontWeight.w700,
-                                    color: AppColors.success,
+                                    color: AppColors.textPrimary,
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${log['tanggal']} • ${log['durasi']} • ${log['volume']}',
-                            style: GoogleFonts.spaceGrotesk(
-                              fontSize: 11,
-                              color: AppColors.textSecondary,
+                                if (aksi.status.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.success.withOpacity(0.15),
+                                      border: Border.all(color: AppColors.success, width: 1),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      aksi.status,
+                                      style: GoogleFonts.spaceGrotesk(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.success,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 2),
+                            Text(
+                              detail == '-'
+                                  ? _formatWaktu(aksi.waktu)
+                                  : '${_formatWaktu(aksi.waktu)} • $detail',
+                              style: GoogleFonts.spaceGrotesk(
+                                fontSize: 11,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const Icon(Iconsax.arrow_right_3, size: 16, color: Colors.black38),
-                  ],
+                      const Icon(Iconsax.arrow_right_3, size: 16, color: Colors.black38),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          }),
+              );
+            }),
         ],
       ),
     );
   }
 
   void _shareReport() {
-    final bulan = _months[_selectedMonthIndex];
+    final r = _ringkasan;
+    if (r == null) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Membagikan ringkasan laporan bulan $bulan... 📤', style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700)),
+        content: Text(
+          'Membagikan ringkasan laporan ${r.hari} hari terakhir... 📤',
+          style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.w700),
+        ),
         backgroundColor: AppColors.primary,
         action: SnackBarAction(
           label: 'Export PDF',
@@ -801,7 +758,8 @@ class _ReportScreenState extends State<ReportScreen> {
     );
   }
 
-  void _showIrrigationDetail(Map<String, dynamic> log) {
+  void _showAksiDetail(AksiLaporan aksi) {
+    final pupuk = aksi.adalahPupuk;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -815,20 +773,17 @@ class _ReportScreenState extends State<ReportScreen> {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: const Color(0xFFE3F2FD),
+                color: pupuk ? const Color(0xFFFFF3E0) : const Color(0xFFE3F2FD),
                 border: Border.all(color: Colors.black, width: 1.5),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Text('💧', style: TextStyle(fontSize: 22)),
+              child: Text(pupuk ? '💊' : '💧', style: const TextStyle(fontSize: 22)),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Detail Irigasi', style: GoogleFonts.spaceGrotesk(fontSize: 17, fontWeight: FontWeight.w800)),
-                  Text(log['zona'], style: GoogleFonts.spaceGrotesk(fontSize: 12, color: AppColors.primary, fontWeight: FontWeight.w700)),
-                ],
+              child: Text(
+                'Detail ${_labelJenis(aksi.jenis)}',
+                style: GoogleFonts.spaceGrotesk(fontSize: 17, fontWeight: FontWeight.w800),
               ),
             ),
           ],
@@ -836,11 +791,15 @@ class _ReportScreenState extends State<ReportScreen> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _buildDetailRow('Tanggal', log['tanggal']),
-            _buildDetailRow('Durasi', log['durasi']),
-            _buildDetailRow('Volume Air', log['volume']),
-            _buildDetailRow('Status', log['status']),
-            _buildDetailRow('Pengaman Otomatis', 'Aktif (Hardware Failsafe OK)'),
+            _buildDetailRow('Waktu', _formatWaktu(aksi.waktu)),
+            if (pupuk) ...[
+              _buildDetailRow('Jenis Pupuk', aksi.jenisPupuk?.isNotEmpty == true ? aksi.jenisPupuk! : '-'),
+              _buildDetailRow('Dosis', aksi.dosis?.isNotEmpty == true ? aksi.dosis! : '-'),
+            ],
+            if (!pupuk)
+              _buildDetailRow('Durasi', aksi.durasiMenit != null ? _formatDurasi(aksi.durasiMenit!) : '-'),
+            _buildDetailRow('Status', aksi.status.isEmpty ? '-' : aksi.status),
+            _buildDetailRow('Sumber', aksi.sumber.isEmpty ? '-' : aksi.sumber),
           ],
         ),
         actions: [
@@ -872,7 +831,10 @@ class _ReportScreenState extends State<ReportScreen> {
   }
 
   Future<void> _exportPdf() async {
-    final bulan = _months[_selectedMonthIndex];
+    final r = _ringkasan;
+    if (r == null) return;
+    final zona = _lahan;
+    final periode = '${r.hari} hari terakhir';
     try {
       final pdf = pw.Document();
 
@@ -913,7 +875,7 @@ class _ReportScreenState extends State<ReportScreen> {
                       crossAxisAlignment: pw.CrossAxisAlignment.end,
                       children: [
                         pw.Text(
-                          'Periode: $bulan 2026',
+                          'Periode: $periode',
                           style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold),
                         ),
                         pw.SizedBox(height: 2),
@@ -929,15 +891,15 @@ class _ReportScreenState extends State<ReportScreen> {
               pw.SizedBox(height: 20),
 
               // Summary Section
-              pw.Text('1. Ringkasan Eksekutif', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+              pw.Text('1. Ringkasan', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
               pw.SizedBox(height: 8),
               pw.TableHelper.fromTextArray(
                 headers: ['Parameter', 'Nilai Tercatat', 'Keterangan'],
-                data: _summaryCards.map((c) => [
-                  c['label'].toString(),
-                  c['value'].toString(),
-                  c['subtitle'].toString(),
-                ]).toList(),
+                data: [
+                  ['Penyiraman', '${r.jumlahPenyiraman} kali', periode],
+                  ['Durasi Irigasi', _formatDurasi(r.totalDurasiMenit), periode],
+                  ['Pemupukan', '${r.jumlahPemupukan} kali', periode],
+                ],
                 headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white),
                 headerDecoration: const pw.BoxDecoration(color: PdfColors.green800),
                 cellHeight: 28,
@@ -953,15 +915,16 @@ class _ReportScreenState extends State<ReportScreen> {
               pw.Text('2. Performa Irigasi per Zona Lahan', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
               pw.SizedBox(height: 8),
               pw.TableHelper.fromTextArray(
-                headers: ['Zona', 'Tanaman', 'Luas', 'Total Air', 'Pupuk', 'Skor Kesehatan'],
-                data: _zoneData.map((z) => [
-                  z['zona'].toString(),
-                  z['tanaman'].toString(),
-                  z['luas'].toString(),
-                  z['air'].toString(),
-                  z['pupuk'].toString(),
-                  '${z['skor']}/100',
-                ]).toList(),
+                headers: ['Zona', 'Tanaman', 'Penyiraman', 'Durasi Irigasi', 'Pemupukan'],
+                data: [
+                  [
+                    zona?.nama ?? '-',
+                    zona?.tanaman ?? '-',
+                    '${r.jumlahPenyiraman} kali',
+                    _formatDurasi(r.totalDurasiMenit),
+                    '${r.jumlahPemupukan} kali',
+                  ],
+                ],
                 headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white),
                 headerDecoration: const pw.BoxDecoration(color: PdfColors.green800),
                 cellHeight: 28,
@@ -971,22 +934,21 @@ class _ReportScreenState extends State<ReportScreen> {
                   2: pw.Alignment.center,
                   3: pw.Alignment.center,
                   4: pw.Alignment.center,
-                  5: pw.Alignment.center,
                 },
               ),
               pw.SizedBox(height: 20),
 
-              // Irrigation History Log
-              pw.Text('3. Riwayat Aktivasi Irigasi Terakhir', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+              // Activity History Log
+              pw.Text('3. Riwayat Aksi', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
               pw.SizedBox(height: 8),
               pw.TableHelper.fromTextArray(
-                headers: ['Tanggal', 'Zona Sasaran', 'Durasi', 'Volume Air', 'Status Operasi'],
-                data: _irrigationLog.map((log) => [
-                  log['tanggal'].toString(),
-                  log['zona'].toString(),
-                  log['durasi'].toString(),
-                  log['volume'].toString(),
-                  log['status'].toString(),
+                headers: ['Waktu', 'Jenis', 'Detail', 'Status', 'Sumber'],
+                data: r.riwayat.map((a) => [
+                  _formatWaktu(a.waktu),
+                  _labelJenis(a.jenis),
+                  _detailAksi(a),
+                  a.status.isEmpty ? '-' : a.status,
+                  a.sumber.isEmpty ? '-' : a.sumber,
                 ]).toList(),
                 headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white),
                 headerDecoration: const pw.BoxDecoration(color: PdfColors.green800),
@@ -1006,7 +968,10 @@ class _ReportScreenState extends State<ReportScreen> {
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
                   pw.Text('Jaga Tani Mobile IoT Gateway • Otomasi Berbasis Edge AI', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600)),
-                  pw.Text('Status Verifikasi: VALID', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.green800)),
+                  pw.Text(
+                    r.catatan.isEmpty ? '' : 'Catatan: ${r.catatan}',
+                    style: pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+                  ),
                 ],
               ),
             ];
@@ -1016,7 +981,7 @@ class _ReportScreenState extends State<ReportScreen> {
 
       await Printing.layoutPdf(
         onLayout: (PdfPageFormat format) async => pdf.save(),
-        name: 'Laporan_JagaTani_$bulan.pdf',
+        name: 'Laporan_JagaTani_${r.hari}hari.pdf',
       );
     } catch (e) {
       if (mounted) {

@@ -3,8 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:jaga_tani/core/theme/app_colors.dart';
+import 'package:jaga_tani/data/models/aktuator_models.dart';
 import 'package:jaga_tani/data/services/aktuator_service.dart';
 import 'package:jaga_tani/data/services/mqtt_service.dart';
+import 'package:jaga_tani/data/services/profil_service.dart';
+import 'package:jaga_tani/data/services/zona_service.dart';
 
 class ControlScreen extends StatefulWidget {
   const ControlScreen({super.key});
@@ -13,74 +16,220 @@ class ControlScreen extends StatefulWidget {
 }
 
 class _ControlScreenState extends State<ControlScreen> {
-  String _mode = 'Auto';
+  // Mode tombol: 'Auto' = otomatis, 'Manual' = manual, 'Jadwal' hanya tampilan lokal.
+  // Null jika mode dari server belum diketahui.
+  String? _mode;
   final List<String> _modes = ['Auto', 'Jadwal', 'Manual'];
 
-  // Kelembapan pada kartu zona masih data contoh. Akan diganti dengan data sensor nyata
-  // setelah integrasi MqttService / endpoint status selesai.
+  bool _sudahMuat = false;
+  LahanInfo? _lahan;
+  double? _luasHa;
+  SensorTerbaru? _sensor;
+  bool _statusDiketahui = false; // true jika status pompa pernah dikonfirmasi server
+  ModeZonaModel? _modeServer; // null jika server tidak bisa dihubungi
+  RingkasanLaporan? _ringkasan;
+
+  // Hanya Zona A (kZonaAktif). Nama, tanaman, dan kelembapan diisi dari backend.
   final List<Map<String, dynamic>> _zones = [
     {
-      'id': 'zone_a',
-      'name': 'Zona A',
-      'crop': 'Padi',
-      'area': '1.5 Ha',
-      'humidity': 45,
+      'id': kZonaAktif,
       'isActive': false,
       'selectedDuration': '15m',
       'color': AppColors.zoneA,
       'status': 'Standby',
-    },
-    {
-      'id': 'zone_b',
-      'name': 'Zona B',
-      'crop': 'Jagung',
-      'area': '0.8 Ha',
-      'humidity': 68,
-      'isActive': false,
-      'selectedDuration': '10m',
-      'color': AppColors.zoneB,
-      'status': 'Standby',
-    },
-    {
-      'id': 'zone_c',
-      'name': 'Zona C',
-      'crop': 'Cabai',
-      'area': '0.5 Ha',
-      'humidity': 82,
-      'isActive': false,
-      'selectedDuration': '15m',
-      'color': AppColors.zoneC,
-      'status': 'Standby',
+      'remaining': null,
     },
   ];
 
+  // Ambang di bawah belum berasal dari server (lihat laporan).
   double _startThreshold = 50;
   double _stopThreshold = 80;
 
-  // Schedule: [zone][day] bool
-  final List<List<bool>> _schedule = List.generate(
-      3, (z) => List.generate(7, (d) => d < 3 && z == 0 || d % 2 == 0 && z == 1));
+  // Jadwal hanya tersimpan di layar ini, belum dikirim ke server.
+  final List<bool> _jadwal = List.filled(7, false);
 
   final List<String> _days = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
+  // Nama pupuk adalah pilihan input, bukan data tampilan.
   final List<Map<String, dynamic>> _fertilizers = [
-    {
-      'name': 'Pupuk Urea',
-      'emoji': '🟡',
-      'stock': 0.7,
-      'lastApplied': '5 hari lalu',
-      'dispensedWeek': '12 kg',
-    },
-    {
-      'name': 'Pupuk NPK',
-      'emoji': '🟢',
-      'stock': 0.45,
-      'lastApplied': '3 hari lalu',
-      'dispensedWeek': '8 kg',
-    },
+    {'name': 'Pupuk Urea', 'emoji': '🟡'},
+    {'name': 'Pupuk NPK', 'emoji': '🟢'},
   ];
 
   static const List<String> _pilihanDurasi = ['5m', '10m', '15m'];
+
+  @override
+  void initState() {
+    super.initState();
+    _muatSemua();
+  }
+
+  Future<void> _muatSemua() async {
+    await Future.wait([
+      _muatLahan(),
+      _muatSensor(),
+      _muatStatusPompa(),
+      _muatModeServer(),
+      _muatRingkasan(),
+      _muatProfil(),
+    ]);
+    if (!mounted) return;
+    setState(() => _sudahMuat = true);
+  }
+
+  Future<void> _muatLahan() async {
+    final lahan = await ZonaService.fetchZonaAktif();
+    if (!mounted) return;
+    setState(() {
+      _lahan = lahan;
+      final ambang = lahan?.ambangSiram ?? 0;
+      if (ambang >= 30 && ambang <= 70) _startThreshold = ambang;
+    });
+  }
+
+  Future<void> _muatSensor() async {
+    final sensor = await ZonaService.fetchSensorTerbaru();
+    if (!mounted) return;
+    setState(() => _sensor = sensor);
+  }
+
+  Future<void> _muatStatusPompa() async {
+    final status = await AktuatorService.fetchStatusPompa(kZonaAktif);
+    if (!mounted) return;
+    // Jika server tidak bisa dihubungi, service mengembalikan nilai bawaan tanpa updatedAt.
+    final nyata = status.updatedAt != null;
+    setState(() {
+      _statusDiketahui = _statusDiketahui || nyata;
+      if (nyata) {
+        _zones.first['isActive'] = status.isOn;
+        _zones.first['status'] = status.isOn ? 'Sedang Menyiram' : 'Standby';
+        _zones.first['remaining'] = status.isOn ? _labelSisa(status.sisaDetik) : null;
+      }
+    });
+  }
+
+  Future<void> _muatModeServer() async {
+    final mode = await AktuatorService.fetchModeZona(kZonaAktif);
+    if (!mounted) return;
+    // Jika server tidak bisa dihubungi, service mengembalikan nilai bawaan dengan diubahOleh 'sistem_default'.
+    final nyata = mode.diubahOleh != 'sistem_default';
+    setState(() {
+      _modeServer = nyata ? mode : null;
+      if (nyata) _mode = _tombolUntukMode(mode.mode);
+    });
+  }
+
+  Future<void> _muatProfil() async {
+    final profil = await ProfilService.muat();
+    if (!mounted) return;
+    setState(() {
+      _luasHa = (profil.zonaId == kZonaAktif && profil.luasHa > 0) ? profil.luasHa : null;
+    });
+  }
+
+  Future<void> _muatRingkasan() async {
+    final ringkasan = await ZonaService.fetchRingkasan(hari: 7);
+    if (!mounted) return;
+    setState(() => _ringkasan = ringkasan);
+  }
+
+  String get _namaZona => _lahan?.nama ?? 'Zona aktif';
+
+  String get _labelZona {
+    final lahan = _lahan;
+    if (lahan == null) return _namaZona;
+    return (lahan.tanaman.isEmpty || lahan.tanaman == '-')
+        ? lahan.nama
+        : '${lahan.nama} (${lahan.tanaman})';
+  }
+
+  String get _teksTanamanLuas {
+    final lahan = _lahan;
+    if (lahan == null) return _sudahMuat ? 'Data offline' : 'Memuat...';
+    final bagian = <String>[
+      if (lahan.tanaman.isNotEmpty && lahan.tanaman != '-') lahan.tanaman,
+      if (_luasHa != null) '${_formatLuas(_luasHa!)} Ha',
+    ];
+    return bagian.isEmpty ? '-' : bagian.join(' · ');
+  }
+
+  String get _teksKelembaban {
+    final sensor = _sensor;
+    if (sensor == null) return _sudahMuat ? 'Server offline' : 'Memuat...';
+    if (!sensor.tersedia) return sensor.pesan ?? 'Sensor belum tersedia';
+    final k = sensor.kelembabanTanah;
+    return k == null ? '-' : '${k.round()}%';
+  }
+
+  Color get _warnaKelembaban {
+    final sensor = _sensor;
+    final k = sensor?.kelembabanTanah;
+    if (sensor == null || !sensor.tersedia || k == null) return AppColors.textSecondary;
+    return k < _startThreshold ? AppColors.danger : AppColors.success;
+  }
+
+  String get _teksModeServer {
+    final m = _modeServer;
+    if (m == null) {
+      return _sudahMuat
+          ? 'Server offline. Mode di server tidak diketahui.'
+          : 'Memuat mode dari server...';
+    }
+    return 'Mode tersimpan di server: ${_labelModeServer(m.mode)}. '
+        'Pilihan di sini belum dikirim ke server.';
+  }
+
+  String _teksPenyiraman() {
+    final r = _ringkasan;
+    if (r == null) return _sudahMuat ? 'Server offline' : 'Memuat...';
+    return '${r.jumlahPenyiraman} kali · ${r.totalDurasiMenit} menit';
+  }
+
+  String _teksPemupukan() {
+    final r = _ringkasan;
+    if (r == null) return _sudahMuat ? 'Server offline' : 'Memuat...';
+    return '${r.jumlahPemupukan} kali';
+  }
+
+  String _terakhirDipupuk(String nama) {
+    final r = _ringkasan;
+    if (r == null) return _sudahMuat ? 'Server offline' : 'Memuat...';
+    AksiLaporan? terbaru;
+    DateTime? waktuTerbaru;
+    for (final a in r.riwayat) {
+      if (!a.adalahPupuk || a.jenisPupuk != nama) continue;
+      final w = DateTime.tryParse(a.waktu);
+      if (terbaru == null || (w != null && (waktuTerbaru == null || w.isAfter(waktuTerbaru)))) {
+        terbaru = a;
+        waktuTerbaru = w;
+      }
+    }
+    if (terbaru == null) return 'tidak ada dalam 7 hari';
+    if (waktuTerbaru == null) return terbaru.waktu;
+    final selisih = DateTime.now().difference(waktuTerbaru).inDays;
+    return selisih <= 0 ? 'Hari ini' : '$selisih hari lalu';
+  }
+
+  String _teksStatusPompa(bool isActive) {
+    if (isActive) return '● Aktif';
+    if (_statusDiketahui) return '○ Standby';
+    return _sudahMuat ? '⚠ Status offline' : '… Memuat';
+  }
+
+  String? _tombolUntukMode(String mode) {
+    if (mode == 'otomatis') return 'Auto';
+    if (mode == 'manual') return 'Manual';
+    return null;
+  }
+
+  String _labelModeServer(String mode) {
+    if (mode == 'otomatis') return 'Otomatis';
+    if (mode == 'manual') return 'Manual';
+    if (mode == 'semi_otomatis') return 'Semi otomatis';
+    return mode;
+  }
+
+  String _formatLuas(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 
   /// Mengubah label durasi ('5m', '10m', '15m') menjadi menit.
   int _durasiKeMenit(String durasi) {
@@ -98,16 +247,13 @@ class _ControlScreenState extends State<ControlScreen> {
 
   String _formatRemaining(String durasi) => '${_durasiKeMenit(durasi)} menit';
 
-  void _showFertilizerDispenseDialog(Map<String, dynamic> f, int index) {
-    String selectedZone = 'Zona A (Padi)';
+  String _labelSisa(int detik) =>
+      detik <= 0 ? 'Sedang menyiram' : '${(detik + 59) ~/ 60} menit';
+
+  void _showFertilizerDispenseDialog(Map<String, dynamic> f) {
     String selectedDosis = '5 Liter (~2.5 kg)';
     final messenger = ScaffoldMessenger.of(context);
-
-    const Map<String, String> zonaIdPupuk = {
-      'Zona A (Padi)': 'zone_a',
-      'Zona B (Jagung)': 'zone_b',
-      'Zona C (Cabai)': 'zone_c',
-    };
+    final labelZona = _labelZona;
 
     showModalBottomSheet(
       context: context,
@@ -162,30 +308,17 @@ class _ControlScreenState extends State<ControlScreen> {
                 style: GoogleFonts.spaceGrotesk(fontSize: 12, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: zonaIdPupuk.keys.map((z) {
-                  final isSel = selectedZone == z;
-                  return ChoiceChip(
-                    label: Text(z),
-                    selected: isSel,
-                    selectedColor: AppColors.accent,
-                    backgroundColor: Colors.grey.shade100,
-                    labelStyle: GoogleFonts.spaceGrotesk(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.black,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      side: BorderSide(color: isSel ? Colors.black : Colors.grey.shade300, width: 1.5),
-                    ),
-                    onSelected: (val) {
-                      if (val) setModalState(() => selectedZone = z);
-                    },
-                  );
-                }).toList(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.accent,
+                  border: Border.all(color: Colors.black, width: 1.5),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  labelZona,
+                  style: GoogleFonts.spaceGrotesk(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
               ),
               const SizedBox(height: 16),
               Text(
@@ -222,6 +355,11 @@ class _ControlScreenState extends State<ControlScreen> {
                   );
                 }).toList(),
               ),
+              const SizedBox(height: 6),
+              Text(
+                'Berat pupuk (kg) pada pilihan dosis adalah perkiraan, bukan hasil pengukuran.',
+                style: GoogleFonts.spaceGrotesk(fontSize: 11, color: Colors.black54),
+              ),
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
@@ -238,26 +376,21 @@ class _ControlScreenState extends State<ControlScreen> {
                   onPressed: () async {
                     Navigator.pop(ctx);
 
-                    // Update persentase stok pupuk secara riil
-                    setState(() {
-                      final currentStock = f['stock'] as double;
-                      final newStock = (currentStock - 0.05).clamp(0.0, 1.0);
-                      _fertilizers[index]['stock'] = newStock;
-                      _fertilizers[index]['lastApplied'] = 'Baru saja';
-                    });
-
                     // Catat ke log AktuatorService & notifikasi ponsel
                     await AktuatorService.catatPemupukan(
-                      zonaId: zonaIdPupuk[selectedZone] ?? 'zone_a',
+                      zonaId: kZonaAktif,
                       jenisPupuk: f['name'] as String,
                       dosis: selectedDosis,
                     );
+
+                    // Muat ulang ringkasan dan riwayat dari server
+                    if (mounted) _muatRingkasan();
 
                     messenger.showSnackBar(
                       SnackBar(
                         backgroundColor: AppColors.success,
                         content: Text(
-                          '✅ ${f['name']} berhasil dialirkan ke $selectedZone ($selectedDosis)!',
+                          '✅ ${f['name']} berhasil dialirkan ke $labelZona ($selectedDosis)!',
                           style: GoogleFonts.spaceGrotesk(color: Colors.white, fontWeight: FontWeight.bold),
                         ),
                       ),
@@ -297,6 +430,16 @@ class _ControlScreenState extends State<ControlScreen> {
         child: Text(title,
             style: GoogleFonts.spaceGrotesk(
                 fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+      );
+
+  Widget _baris(String label, String nilai) => Row(
+        children: [
+          Text(label,
+              style: GoogleFonts.spaceGrotesk(fontSize: 13, color: AppColors.textSecondary)),
+          const Spacer(),
+          Text(nilai,
+              style: GoogleFonts.spaceGrotesk(fontSize: 13, fontWeight: FontWeight.w800)),
+        ],
       );
 
   Widget _buildBottomNav(BuildContext context, int current) {
@@ -453,11 +596,15 @@ class _ControlScreenState extends State<ControlScreen> {
                         );
                       }).toList(),
                     ),
+                    const SizedBox(height: 10),
+                    Text(_teksModeServer,
+                        style: GoogleFonts.spaceGrotesk(
+                            fontSize: 11, color: AppColors.textSecondary)),
                   ],
                 ),
               ),
 
-              // Zone cards
+              // Zone card
               _buildSectionTitle('🚿 Irigasi per Zona'),
               ..._zones.asMap().entries.map((entry) {
                 final i = entry.key;
@@ -486,11 +633,15 @@ class _ControlScreenState extends State<ControlScreen> {
                         ),
                         child: Row(
                           children: [
-                            Text(zone['name'] as String,
-                                style: GoogleFonts.spaceGrotesk(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 16)),
+                            Flexible(
+                              child: Text(
+                                  _lahan?.nama ?? (_sudahMuat ? 'Data zona offline' : 'Memuat...'),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.spaceGrotesk(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 16)),
+                            ),
                             const SizedBox(width: 8),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -498,7 +649,7 @@ class _ControlScreenState extends State<ControlScreen> {
                                 color: Colors.white.withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(10),
                               ),
-                              child: Text('${zone['crop']} · ${zone['area']}',
+                              child: Text(_teksTanamanLuas,
                                   style: GoogleFonts.spaceGrotesk(
                                       color: Colors.white, fontSize: 11)),
                             ),
@@ -512,7 +663,7 @@ class _ControlScreenState extends State<ControlScreen> {
                                 borderRadius: BorderRadius.circular(20),
                               ),
                               child: Text(
-                                isActive ? '● Aktif' : '○ Standby',
+                                _teksStatusPompa(isActive),
                                 style: GoogleFonts.spaceGrotesk(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w700,
@@ -529,22 +680,22 @@ class _ControlScreenState extends State<ControlScreen> {
                           children: [
                             Row(
                               children: [
-                                Text('💧 Kelembaban: ',
+                                Text('💧 Kelembaban tanah: ',
                                     style: GoogleFonts.spaceGrotesk(
                                         fontSize: 13, color: AppColors.textSecondary)),
-                                Text('${zone['humidity']}%',
-                                    style: GoogleFonts.spaceGrotesk(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w800,
-                                        color: (zone['humidity'] as int) < 50
-                                            ? AppColors.danger
-                                            : AppColors.success)),
+                                Flexible(
+                                  child: Text(_teksKelembaban,
+                                      style: GoogleFonts.spaceGrotesk(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: _warnaKelembaban)),
+                                ),
                               ],
                             ),
-                            if (isActive) ...[
+                            if (isActive && zone['remaining'] != null) ...[
                               const SizedBox(height: 4),
                               Text(
-                                '⏱ ${zone['remaining'] ?? _formatRemaining(zone['selectedDuration'] as String? ?? '15m')}',
+                                '⏱ ${zone['remaining']}',
                                 style: GoogleFonts.spaceGrotesk(
                                   fontSize: 12,
                                   color: AppColors.info,
@@ -559,9 +710,9 @@ class _ControlScreenState extends State<ControlScreen> {
                                 Expanded(
                                   child: GestureDetector(
                                     onTap: () {
-                                      final zoneId = _zones[i]['id'] as String? ?? 'zone_a';
-                                      final zoneName = _zones[i]['name'] as String;
-                                      final durStr = _zones[i]['selectedDuration'] as String? ?? '15m';
+                                      final zoneId = zone['id'] as String;
+                                      final zoneName = _namaZona;
+                                      final durStr = zone['selectedDuration'] as String? ?? '15m';
                                       final durMinutes = _durasiKeMenit(durStr);
 
                                       setState(() {
@@ -579,6 +730,7 @@ class _ControlScreenState extends State<ControlScreen> {
                                         final berhasil = hasil.perintahDikirim;
 
                                         setState(() {
+                                          _statusDiketahui = _statusDiketahui || berhasil;
                                           _zones[i]['isActive'] = berhasil;
                                           _zones[i]['status'] = berhasil ? 'Sedang Menyiram' : 'Standby';
                                           _zones[i]['remaining'] = berhasil ? _formatRemaining(durStr) : null;
@@ -626,14 +778,15 @@ class _ControlScreenState extends State<ControlScreen> {
                                 Expanded(
                                   child: GestureDetector(
                                     onTap: () async {
-                                      final zoneId = _zones[i]['id'] as String? ?? 'zone_a';
-                                      final zoneName = _zones[i]['name'] as String;
+                                      final zoneId = zone['id'] as String;
+                                      final zoneName = _namaZona;
 
                                       final ok = await AktuatorService.matikanPompa(zoneId);
                                       if (!mounted) return;
 
                                       if (ok) {
                                         setState(() {
+                                          _statusDiketahui = true;
                                           _zones[i]['isActive'] = false;
                                           _zones[i]['status'] = 'Standby';
                                           _zones[i]['remaining'] = null;
@@ -841,55 +994,61 @@ class _ControlScreenState extends State<ControlScreen> {
                           style: GoogleFonts.spaceGrotesk(
                               fontSize: 14, fontWeight: FontWeight.w800)),
                       const SizedBox(height: 12),
-                      ...List.generate(_zones.length, (z) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(_zones[z]['name'] as String,
-                                style: GoogleFonts.spaceGrotesk(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.textSecondary)),
-                            const SizedBox(height: 6),
-                            Row(
-                              children: List.generate(_days.length, (d) {
-                                final isOn = _schedule[z][d];
-                                return Expanded(
-                                  child: GestureDetector(
-                                    onTap: () =>
-                                        setState(() => _schedule[z][d] = !_schedule[z][d]),
-                                    child: Container(
-                                      margin: EdgeInsets.only(right: d < 6 ? 4 : 0),
-                                      padding: const EdgeInsets.symmetric(vertical: 8),
-                                      decoration: BoxDecoration(
-                                        color: isOn
-                                            ? (_zones[z]['color'] as Color)
-                                            : Colors.white,
-                                        border: Border.all(color: Colors.black, width: 1.5),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Center(
-                                        child: Text(_days[d],
-                                            style: GoogleFonts.spaceGrotesk(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w700,
-                                                color: isOn
-                                                    ? Colors.white
-                                                    : AppColors.textSecondary)),
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }),
+                      Text(_namaZona,
+                          style: GoogleFonts.spaceGrotesk(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textSecondary)),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: List.generate(_days.length, (d) {
+                          final isOn = _jadwal[d];
+                          return Expanded(
+                            child: GestureDetector(
+                              onTap: () => setState(() => _jadwal[d] = !_jadwal[d]),
+                              child: Container(
+                                margin: EdgeInsets.only(right: d < 6 ? 4 : 0),
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: isOn ? AppColors.zoneA : Colors.white,
+                                  border: Border.all(color: Colors.black, width: 1.5),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Center(
+                                  child: Text(_days[d],
+                                      style: GoogleFonts.spaceGrotesk(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: isOn
+                                              ? Colors.white
+                                              : AppColors.textSecondary)),
+                                ),
+                              ),
                             ),
-                            const SizedBox(height: 10),
-                          ],
-                        );
-                      }),
+                          );
+                        }),
+                      ),
+                      const SizedBox(height: 8),
+                      Text('Jadwal ini belum disimpan ke server.',
+                          style: GoogleFonts.spaceGrotesk(
+                              fontSize: 11, color: AppColors.textSecondary)),
                     ],
                   ),
                 ),
               ],
+
+              // Ringkasan 7 hari
+              _buildSectionTitle('📊 Ringkasan 7 Hari'),
+              _buildNeuCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _baris('💦 Penyiraman', _teksPenyiraman()),
+                    const SizedBox(height: 8),
+                    _baris('💊 Pemupukan', _teksPemupukan()),
+                  ],
+                ),
+              ),
 
               // Fertilizer section
               _buildSectionTitle('💊 Pemupukan'),
@@ -906,43 +1065,19 @@ class _ControlScreenState extends State<ControlScreen> {
                                   style: GoogleFonts.spaceGrotesk(
                                       fontSize: 15, fontWeight: FontWeight.w800)),
                             ),
-                            Text('Terakhir: ${f['lastApplied']}',
-                                style: GoogleFonts.spaceGrotesk(
-                                    fontSize: 11, color: AppColors.textSecondary)),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Text('Stok: ',
-                                style: GoogleFonts.spaceGrotesk(
-                                    fontSize: 12, color: AppColors.textSecondary)),
-                            Expanded(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: LinearProgressIndicator(
-                                  value: f['stock'] as double,
-                                  minHeight: 10,
-                                  backgroundColor: Colors.black12,
-                                  color: (f['stock'] as double) > 0.5
-                                      ? AppColors.success
-                                      : AppColors.warning,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text('${((f['stock'] as double) * 100).toInt()}%',
-                                style: GoogleFonts.spaceGrotesk(
-                                    fontSize: 12, fontWeight: FontWeight.w700)),
                           ],
                         ),
                         const SizedBox(height: 4),
-                        Text('Minggu ini: ${f['dispensedWeek']}',
+                        Text('Terakhir: ${_terakhirDipupuk(f['name'] as String)}',
+                            style: GoogleFonts.spaceGrotesk(
+                                fontSize: 11, color: AppColors.textSecondary)),
+                        const SizedBox(height: 4),
+                        Text('Stok: belum tercatat di sistem',
                             style: GoogleFonts.spaceGrotesk(
                                 fontSize: 11, color: AppColors.textSecondary)),
                         const SizedBox(height: 12),
                         GestureDetector(
-                          onTap: () => _showFertilizerDispenseDialog(f, _fertilizers.indexOf(f)),
+                          onTap: () => _showFertilizerDispenseDialog(f),
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             decoration: BoxDecoration(

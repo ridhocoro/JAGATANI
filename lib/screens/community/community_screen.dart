@@ -67,19 +67,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
       'comments': 18,
     },
     {
-      'id': 3,
-      'avatar': '👨‍🌾',
-      'author': 'Pak Rudi',
-      'time': '1 hari lalu',
-      'title': 'Harga cabai di pasar Surabaya naik 20% minggu ini',
-      'content':
-          'Update harga cabai terbaru: Cabai rawit merah sekarang Rp 85.000/kg, naik dari Rp 70.000 minggu lalu. Cabai keriting juga ikut naik ke Rp 55.000/kg. Bagus buat yang mau panen sekarang!',
-      'category': 'Pasar',
-      'categoryColor': Color(0xFFFF6B35),
-      'likes': 67,
-      'comments': 5,
-    },
-    {
       'id': 4,
       'avatar': '👩‍🌾',
       'author': 'Bu Dewi',
@@ -328,6 +315,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                     ],
                   ),
                 ),
+                _buildExampleBadge(),
+                const SizedBox(width: 6),
                 _buildCategoryChip(post['category'], post['categoryColor']),
               ],
             ),
@@ -417,6 +406,25 @@ class _CommunityScreenState extends State<CommunityScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildExampleBadge() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppColors.accent,
+        border: Border.all(color: Colors.black, width: 1.5),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        'CONTOH',
+        style: GoogleFonts.spaceGrotesk(
+          fontSize: 9,
+          fontWeight: FontWeight.w800,
+          color: Colors.black,
+        ),
       ),
     );
   }
@@ -694,7 +702,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                             final newPost = {
                               'id': DateTime.now().millisecondsSinceEpoch,
                               'avatar': '👨‍🌾',
-                              'author': 'Pak Budi Santoso',
+                              'author': 'Anda',
                               'time': 'Baru saja',
                               'title': title,
                               'content': content,

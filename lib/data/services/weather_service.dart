@@ -105,19 +105,6 @@ class WeatherData {
     }
   }
 
-  static WeatherData defaultData() {
-    // Dipakai hanya saat offline. Nilai ini adalah contoh, bukan data nyata.
-    return WeatherData(
-      temperature: 29.5,
-      humidity: 72,
-      precipitation: 0.0,
-      windSpeed: 11.2,
-      weatherCode: 1,
-      description: 'Cerah Berawan',
-      emoji: '🌤️',
-      updatedAt: DateTime.now(),
-    );
-  }
 }
 
 class WeatherService {
@@ -125,7 +112,7 @@ class WeatherService {
   static const double defaultLat = -6.5971;
   static const double defaultLng = 106.8060;
 
-  static Future<WeatherData> fetchCurrentWeather({
+  static Future<WeatherData?> fetchCurrentWeather({
     double lat = defaultLat,
     double lng = defaultLng,
   }) async {
@@ -145,6 +132,6 @@ class WeatherService {
     } catch (_) {
       // Fallback jika offline
     }
-    return WeatherData.defaultData();
+    return null; // offline: jangan tampilkan data contoh
   }
 }
