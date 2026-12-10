@@ -4,7 +4,7 @@ Backend Machine Learning dan Sistem Pakar untuk **JagaTani - Smart Agriculture I
 Menyediakan layanan inferensi prediktif dan keputusan cerdas untuk 3 fitur utama:
 
 - **F-01**: Prediksi kelembaban tanah 24 jam ke depan (*Random Forest Regressor Multi-Output* + Prakiraan Cuaca Open-Meteo).
-- **F-02**: Klasifikasi keputusan irigasi biner: perlu / tidak perlu disiram (*Random Forest Classifier* dengan optimasi *High Recall*).
+- **F-02**: Klasifikasi keputusan irigasi biner: perlu / tidak perlu disiram (*Random Forest Classifier*, kelas seimbang, ada status "tidak yakin").
 - **F-03**: Rekomendasi pemupukan berbasis Sistem Pakar (*Rule-Based Expert System* SNI/BPTP/Kementan RI) terisolasi di berkas konfigurasi `app/aturan/pemupukan.json`.
 
 ---
@@ -22,10 +22,10 @@ python -m pip install -r requirements.txt
 ## 3. Menjalankan Generator Data & Pelatihan Model
 Untuk menghasilkan data sintetis realistis iklim tropis dan melatih model:
 ```bash
-# 1. Generate log sensor realistis (60 hari)
+# 1. Generate log sensor simulasi (90 hari x 24 jam x 3 zona)
 python -m app.data.generator
 
-# 2. Pembersihan & pemisahan data 70/15/15 time-based
+# 2. Pembersihan & pemisahan data 70/15/15 berdasarkan waktu (jeda 24 jam)
 python -m app.data.preprocess
 
 # 3. Latih F-01 (Prediksi 24 Jam)
@@ -33,6 +33,13 @@ python -m app.ml.latih_kelembaban
 
 # 4. Latih F-02 (Klasifikasi Keputusan Irigasi)
 python -m app.ml.latih_irigasi
+```
+
+Detail X, y, dan hasil: lihat `../docs/MODEL_DATA.md`.
+
+Untuk demo tanpa sensor fisik (menyalin 48 jam data simulasi ke waktu sekarang):
+```bash
+python -m app.data.replay_ke_sekarang
 ```
 
 ## 4. Menjalankan Server API FastAPI
@@ -43,6 +50,11 @@ Akses dokumentasi interaktif Swagger UI di:
 `http://localhost:8000/docs`
 
 ## 5. Ringkasan Endpoint API
+
+### 0. Kirim data sensor (agar model memakai kondisi lahan terbaru)
+- **Metode**: `POST` `/sensor`, body: `zona_id`, `kelembaban_tanah`, opsional `suhu_udara`, `kelembaban_udara`, `curah_hujan`, `timestamp`.
+- `GET /sensor/status?zona=zone_a` menunjukkan jumlah jam riwayat, umur data, dan apakah siap diprediksi.
+- Opsional: `JAGATANI_MQTT_BROKER=host` (dengar Zigbee2MQTT langsung) dan `JAGATANI_PENJADWAL=1` (evaluasi F-02 tiap 15 menit).
 
 ### 1. F-01: Prediksi Kelembaban 24 Jam
 - **Metode**: `GET`
@@ -56,13 +68,11 @@ Akses dokumentasi interaktif Swagger UI di:
   ```json
   {
     "zona_id": "zone_a",
-    "kelembaban_tanah": 29.5,
-    "suhu_udara": 31.2,
-    "kelembaban_udara": 70.0,
-    "hujan": 0
+    "kelembaban_tanah": 29.5
   }
   ```
-- **Output**: Keputusan (`perlu` / `tidak_perlu` / `tidak_yakin`), skor keyakinan (*confidence*), dan penjelasan agronomi (*explainable reason*).
+  Semua field selain `zona_id` opsional (menimpa pembacaan sensor terakhir bila diisi).
+- **Output**: Keputusan (`perlu` / `tidak_perlu` / `tidak_yakin`), skor, alasan, dan `masukan_model` (nilai X yang dipakai).
 
 ### 3. F-03: Rekomendasi Pemupukan
 - **Metode**: `GET`
@@ -71,14 +81,18 @@ Akses dokumentasi interaktif Swagger UI di:
 
 ---
 
-## 6. Menjalankan Pengujian (S-01 s/d S-06)
+## 6. Menjalankan Pengujian
 ```bash
 python -m pytest -v
 ```
-Seluruh 6 skenario pengujian diverifikasi secara otomatis:
-- `S-01`: MAE F-01 <= 5.0% dan lebih akurat dari baseline persistence.
-- `S-02`: Recall F-02 >= 0.85 (mencegah kekeringan tanaman).
-- `S-03`: F-02 status "tidak yakin" saat confidence di bawah 60%.
-- `S-04`: F-03 memicu peringatan jika pH di luar rentang (masam / basa).
-- `S-05`: F-03 menunda pemupukan jika diprakirakan hujan lebat (> 20mm).
-- `S-06`: Penanganan aman saat sensor offline / data belum cukup.
+- `S-01`: MAE F-01 <= 5.0 poin, lebih baik dari persistence; endpoint 24 titik dengan pita ketidakpastian.
+- `S-02`: Recall F-02 >= 0.90 dan lebih tinggi dari aturan ambang; tanah kering = perlu, tanah basah = tidak perlu, hujan menunda.
+- `S-03`: Tanpa prakiraan hujan, F-02 `tidak_yakin`; fitur saat latih dan saat prediksi identik.
+- `S-04`/`S-05`: F-03 memicu peringatan pH di luar rentang dan menunda pemupukan saat hujan lebat.
+- `S-06`: Zona tanpa data = `data_belum_cukup`; data usang = `data_usang`.
+
+## Topik MQTT sensor di backend
+
+Listener (`app/data/ingest.py`) subscribe ke topik di env `MQTT_SENSOR_TOPIC` (dipisah koma). Bawaan: `jagatani/sensor/#,zigbee2mqtt/sensor_lahan`.
+Payload minimal `{"soil_moisture": 26}` atau `{"zona_id":"zone_a","kelembaban_tanah":26}`. Jika nama zona tidak ada di topik/payload, dipakai `DEFAULT_ZONA` (bawaan `zone_a`).
+Suhu dan kelembaban udara diambil dari Open-Meteo bila tidak dikirim sensor. Maksimal 1 data per zona per menit dari listener.

@@ -1,37 +1,219 @@
 {
   "fitur_id": "F-01",
   "nama_fitur": "Prediksi kelembaban tanah 24 jam ke depan",
-  "tanggal_latih": "2026-12-06 16:56:44.862065",
-  "jumlah_sampel_latih": 2967,
-  "jumlah_sampel_validasi": 636,
-  "jumlah_sampel_uji": 636,
+  "tanggal_latih": "2026-12-10 08:11:56.274132",
+  "model_terpilih": "random_forest_regressor",
+  "jenis_data": "sintetis (generator, bukan pengukuran lapangan)",
+  "jumlah_sampel_latih": 4434,
+  "jumlah_sampel_validasi": 879,
+  "jumlah_sampel_uji": 879,
+  "x_fitur": [
+    {
+      "nama": "kelembaban_tanah",
+      "keterangan": "Kelembaban tanah saat ini (sensor tanah, %)"
+    },
+    {
+      "nama": "soil_lag1",
+      "keterangan": "Kelembaban tanah 1 jam lalu"
+    },
+    {
+      "nama": "soil_lag3",
+      "keterangan": "Kelembaban tanah 3 jam lalu"
+    },
+    {
+      "nama": "soil_lag6",
+      "keterangan": "Kelembaban tanah 6 jam lalu"
+    },
+    {
+      "nama": "soil_lag12",
+      "keterangan": "Kelembaban tanah 12 jam lalu"
+    },
+    {
+      "nama": "soil_lag24",
+      "keterangan": "Kelembaban tanah 24 jam lalu"
+    },
+    {
+      "nama": "soil_roll6",
+      "keterangan": "Rata-rata kelembaban tanah 6 jam terakhir"
+    },
+    {
+      "nama": "soil_roll24",
+      "keterangan": "Rata-rata kelembaban tanah 24 jam terakhir"
+    },
+    {
+      "nama": "soil_diff3",
+      "keterangan": "Perubahan kelembaban tanah dalam 3 jam terakhir"
+    },
+    {
+      "nama": "suhu_udara",
+      "keterangan": "Suhu udara saat ini (C)"
+    },
+    {
+      "nama": "kelembaban_udara",
+      "keterangan": "Kelembaban udara saat ini (%)"
+    },
+    {
+      "nama": "hujan_sekarang",
+      "keterangan": "Sensor hujan: 1 bila sedang hujan"
+    },
+    {
+      "nama": "hujan_3j",
+      "keterangan": "Hujan terukur 3 jam terakhir (mm)"
+    },
+    {
+      "nama": "prakiraan_hujan_6j",
+      "keterangan": "Prakiraan hujan 6 jam ke depan (Open-Meteo, mm)"
+    },
+    {
+      "nama": "prakiraan_hujan_24j",
+      "keterangan": "Prakiraan hujan 24 jam ke depan (Open-Meteo, mm)"
+    },
+    {
+      "nama": "hour_sin",
+      "keterangan": "Jam dalam sehari (sin)"
+    },
+    {
+      "nama": "hour_cos",
+      "keterangan": "Jam dalam sehari (cos)"
+    },
+    {
+      "nama": "ambang_siram",
+      "keterangan": "Ambang siram tanaman di zona (%)"
+    },
+    {
+      "nama": "selisih_ambang",
+      "keterangan": "Jarak kelembaban tanah dari ambang (%)"
+    }
+  ],
+  "y_target": "kelembaban tanah (%) pada jam t+1 sampai t+24 (24 keluaran). Model mempelajari perubahannya dari kelembaban sekarang.",
+  "hyperparameter_rf": {
+    "n_estimators": 150,
+    "max_depth": 12,
+    "min_samples_leaf": 5,
+    "random_state": 42,
+    "n_jobs": -1
+  },
   "perbandingan_model": {
     "baseline_persistence": {
-      "mae": 5.083,
-      "rmse": 7.623
+      "mae": 4.649,
+      "rmse": 8.109
+    },
+    "linear_regression": {
+      "mae": 3.624,
+      "rmse": 6.936
     },
     "random_forest_regressor": {
-      "mae": 4.23,
-      "rmse": 6.993
+      "mae": 2.802,
+      "rmse": 5.787
     }
   },
-  "evaluasi_validasi": {
-    "mae": 3.648,
-    "rmse": 6.204
+  "alasan_pemilihan": "Random Forest dipakai sebagai model produksi (satu keluarga model dengan F-02). Pada data uji, MAE Random Forest 2.802 lebih rendah dari Linear Regression 3.624 dan persistence 4.649.",
+  "mae_model_terpilih": 2.802,
+  "rmse_model_terpilih": 5.787,
+  "mae_per_horizon_jam": [
+    0.763,
+    1.064,
+    1.28,
+    1.398,
+    1.492,
+    1.56,
+    1.799,
+    2.16,
+    2.515,
+    2.789,
+    2.999,
+    3.178,
+    3.287,
+    3.396,
+    3.522,
+    3.556,
+    3.639,
+    3.814,
+    3.841,
+    3.843,
+    3.817,
+    3.837,
+    3.842,
+    3.852
+  ],
+  "rmse_per_horizon_jam": [
+    1.753,
+    2.548,
+    3.048,
+    3.272,
+    3.409,
+    3.28,
+    3.623,
+    4.344,
+    5.019,
+    5.552,
+    5.97,
+    6.364,
+    6.589,
+    6.721,
+    6.819,
+    6.837,
+    6.981,
+    7.185,
+    7.194,
+    7.178,
+    7.122,
+    7.125,
+    7.114,
+    7.078
+  ],
+  "fitur_terpenting": {
+    "prakiraan_hujan_24j": 0.3063,
+    "selisih_ambang": 0.2779,
+    "prakiraan_hujan_6j": 0.1094,
+    "hour_sin": 0.0408,
+    "suhu_udara": 0.0327,
+    "soil_lag24": 0.0292
   },
-  "model_terpilih": "random_forest_regressor",
-  "alasan_pemilihan": "Random Forest Regressor Multi-Output dipilih sebagai model produksi F-01 karena menghasilkan MAE 4.23% dan RMSE 6.993% pada set uji murni, mengungguli Baseline Persistence (MAE 5.083%, RMSE 7.623%) dan lolos batas produk <= 5.0%.",
-  "rmse_model_terpilih": 6.993,
-  "mae_model_terpilih": 4.23,
-  "mae_per_horizon": {
-    "1_jam": 0.932,
-    "6_jam": 3.363,
-    "12_jam": 3.329,
-    "24_jam": 7.169
+  "contoh_masukan_keluaran": {
+    "zona_id": "zone_b",
+    "timestamp": "2026-11-22 21:00:00",
+    "X_masukan": {
+      "kelembaban_tanah": 85.11,
+      "soil_lag1": 85.14,
+      "soil_lag3": 85.0,
+      "soil_lag6": 76.71,
+      "soil_lag12": 50.29,
+      "soil_lag24": 51.4,
+      "soil_roll6": 84.975,
+      "soil_roll24": 60.866,
+      "soil_diff3": 0.11,
+      "suhu_udara": 25.16,
+      "kelembaban_udara": 75.42,
+      "hujan_sekarang": 0.0,
+      "hujan_3j": 1.0,
+      "prakiraan_hujan_6j": 0.0,
+      "prakiraan_hujan_24j": 0.0,
+      "hour_sin": -0.707,
+      "hour_cos": 0.707,
+      "ambang_siram": 50.0,
+      "selisih_ambang": 35.11
+    },
+    "y_aktual": {
+      "jam_1": 84.99,
+      "jam_6": 84.49,
+      "jam_12": 83.48,
+      "jam_24": 79.91
+    },
+    "y_prediksi": {
+      "jam_1": 84.98,
+      "jam_6": 84.65,
+      "jam_12": 83.63,
+      "jam_24": 80.39
+    }
   },
+  "catatan": [
+    "Seluruh angka dari data sintetis. Belum divalidasi dengan sensor fisik.",
+    "Pita ketidakpastian di API memakai RMSE per horizon dari data uji."
+  ],
   "kriteria_produk": {
     "target_mae": "<= 5.0 persen poin kelembaban",
-    "hasil_mae_tercapai": 4.23,
+    "hasil_mae_tercapai": 2.802,
     "status_kriteria": "LOLOS"
   }
 }
