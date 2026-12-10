@@ -1,0 +1,20 @@
+{
+  "model_file": "plant_disease_v2.tflite",
+  "input": {
+    "shape": [
+      1,
+      224,
+      224,
+      3
+    ],
+    "dtype": "float32",
+    "range": "0-255",
+    "resize": "bilinear, squash ke 224x224 tanpa crop, RGB",
+    "normalization": "jangan lakukan apa pun; sudah ada di dalam model"
+  },
+  "output": "probabilitas terkalibrasi, urutan sama dengan class_names.json",
+  "temperature": 1.1640523069603899,
+  "threshold": 0.49000000000000016,
+  "rule": "jika argmax == kelas 'Lainnya__bukan_target' ATAU confidence < threshold -> tampilkan 'Tidak yakin / tidak dikenali'",
+  "negative_class": "Lainnya__bukan_target"
+}

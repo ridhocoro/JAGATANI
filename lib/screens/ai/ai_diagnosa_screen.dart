@@ -629,6 +629,20 @@ class _AiDiagnosaScreenState extends State<AiDiagnosaScreen>
                   const SizedBox(height: 16),
                   Container(
                     width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF8E1),
+                      border: Border.all(color: Colors.black, width: 2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '📷 Cara foto yang benar: ambil satu helai daun yang jelas, memenuhi frame, dengan cahaya terang dan tanpa layar HP. Foto selain daun (tanah, tangan, benda lain) dapat menghasilkan diagnosa yang salah. Model hanya dilatih untuk padi, jagung, dan cabai.',
+                      style: GoogleFonts.spaceGrotesk(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    width: double.infinity,
                     padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
                     decoration: BoxDecoration(
                       color: Colors.white,
@@ -1046,7 +1060,7 @@ class _AiDiagnosaScreenState extends State<AiDiagnosaScreen>
               borderRadius: BorderRadius.circular(12),
             ),
             child: Text(
-              '⚠️ Keyakinan model di bawah ambang aman (< 75%). Ambil ulang foto daun langsung (bukan foto layar) dengan pencahayaan terang atau cek kandidat lain di bawah.',
+              '⚠️ Keyakinan model belum cukup tinggi. Ambil ulang foto daun langsung (bukan foto layar) dengan pencahayaan terang atau cek kandidat lain di bawah.',
               style: GoogleFonts.spaceGrotesk(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
@@ -1054,6 +1068,16 @@ class _AiDiagnosaScreenState extends State<AiDiagnosaScreen>
               ),
             ),
           ),
+
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.all(12),
+          child: Text(
+            'Hasil ini dari model di perangkat dan hanya membantu pemeriksaan awal. Model hanya dilatih untuk daun padi, jagung, dan cabai, serta belum diuji di lapangan. Untuk keputusan penanganan, konsultasikan dengan penyuluh atau ahli pertanian.',
+            style: GoogleFonts.spaceGrotesk(fontSize: 11, color: Colors.black54),
+          ),
+        ),
 
         if (res.topCandidates.length > 1)
           _buildResultSection(

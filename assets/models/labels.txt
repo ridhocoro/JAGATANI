@@ -1,4 +1,5 @@
-Cabai__bbwv2_infection
+Cabai__bbwv2_infected
+Cabai__flood_stress
 Cabai__healthy
 Cabai__yellow_leaf_symptom
 Jagung__blight
