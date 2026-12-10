@@ -79,7 +79,7 @@ def evaluasi_dan_kirim_pompa(
 
     umur_data_menit = override.get("umur_data_menit")
     hujan_aktual = override.get("hujan_aktual", 0)
-    current_soil = 45.0
+    current_soil = None  # diisi dari sensor terakhir; None = tidak ada data
 
     if umur_data_menit is None:
         sensor = get_sensor_terakhir(zona_id)
@@ -100,14 +100,11 @@ def evaluasi_dan_kirim_pompa(
     alasan_f02 = override.get("alasan_f02", "Evaluasi otomatis F-02")
 
     if keputusan_f02 is None:
-        if current_soil < 30.0:
-            keputusan_f02 = "perlu"
-            confidence_f02 = 0.95
-            alasan_f02 = f"Kelembaban tanah rendah ({current_soil:.1f}%), perlu irigasi."
-        else:
-            keputusan_f02 = "tidak_perlu"
-            confidence_f02 = 0.90
-            alasan_f02 = f"Kelembaban tanah mencukupi ({current_soil:.1f}%)."
+        from app.ml.inferensi import keputusan_irigasi
+        hasil = keputusan_irigasi(zona_id)
+        keputusan_f02 = hasil.get("keputusan", "tidak_yakin")
+        confidence_f02 = float(hasil.get("confidence") or 0.0)
+        alasan_f02 = str(hasil.get("alasan", "Evaluasi F-02"))
 
     # Prakiraan hujan 6 jam
     prakiraan_hujan_6jam = override.get("prakiraan_hujan_6jam")

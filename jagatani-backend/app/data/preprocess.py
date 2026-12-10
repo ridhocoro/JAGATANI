@@ -14,15 +14,15 @@ DB_PATH = os.path.join(DATA_DIR, "jagatani.db")
 
 def clean_sensor_data(df_raw: pd.DataFrame = None) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     """
-    Pembersihan Data Telemetri Simulasi Sensor:
-    1. Total mentah: 4.325 baris (4.320 baris asli deret waktu + 5 duplikat).
-    2. Hapus 5 duplikat timestamp & zona -> tersisa 4.320 baris.
-    3. Deteksi 3 nilai outlier ekstrem di luar batas fisik:
-       - Nilai kelembaban tanah > 100% atau < 0%
-       - Nilai pH tanah di luar [3.0, 10.0]
-       - Suhu udara di luar [10.0, 50.0]
-       Nilai anomali diubah menjadi NaN dan diimputasi melalui interpolasi linier waktu (t-1 dan t+1).
-    4. Total akhir data bersih deret waktu kontinu tetap 4.320 baris.
+    Pembersihan data sensor simulasi:
+    1. Hapus duplikat (timestamp + zona_id yang sama).
+    2. Deteksi nilai di luar batas fisik sensor:
+       - kelembaban tanah di luar [0, 100] persen
+       - pH tanah di luar [3.0, 10.0]
+       - suhu udara di luar [10.0, 50.0] C
+       Nilai itu diubah jadi NaN lalu diisi interpolasi linier waktu.
+    3. Periksa deret waktu tiap zona: 1 baris per jam tanpa lubang.
+    Jumlah baris pada tiap tahap dicatat di data_cleaning_stats.json.
     """
     if df_raw is None:
         if os.path.exists(RAW_CSV):
@@ -66,6 +66,12 @@ def clean_sensor_data(df_raw: pd.DataFrame = None) -> Tuple[pd.DataFrame, Dict[s
 
     total_akhir = len(df_cleaned)
 
+    # Deret waktu harus kontinu per jam, karena lag dan target dihitung dengan shift baris
+    for zona, g in df_cleaned.groupby("zona_id"):
+        selisih = g["timestamp"].diff().dropna().dt.total_seconds() / 3600.0
+        if not (selisih == 1.0).all():
+            raise ValueError(f"Data zona {zona} punya lubang waktu; lag dan target akan salah.")
+
     stats = {
         "total_baris_mentah": int(total_awal),
         "duplikat_dihapus": int(duplikat_dibuang),
@@ -86,22 +92,26 @@ def clean_sensor_data(df_raw: pd.DataFrame = None) -> Tuple[pd.DataFrame, Dict[s
     return df_cleaned, stats
 
 
-def split_data_time_based(df: pd.DataFrame, train_ratio=0.70, val_ratio=0.15) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def split_data_time_based(df: pd.DataFrame, train_ratio=0.70, val_ratio=0.15, gap_jam: int = 24) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Pemisahan data berdasarkan urutan kronologis waktu (time-based):
-    - Dari total matriks fitur siap latih (setelah membuang NaN edge akibat lag 24 jam & target horizon 24 jam):
-      4.176 baris -> 70% Train (2.923), 15% Val (626), 15% Test (627).
+    Pemisahan kronologis (tanpa diacak): train paling awal, lalu validasi, lalu uji.
+    Batas dipotong pada timestamp yang sama untuk semua zona.
+    Antar bagian diberi jeda gap_jam jam, karena target 24 jam ke depan di akhir train masih
+    "melihat" data di awal bagian berikutnya. Tanpa jeda, ada sedikit kebocoran antar bagian.
+    Val dipakai untuk memilih ambang keputusan F-02; test hanya dipakai sekali untuk laporan akhir.
     """
-    df = df.sort_values(by="timestamp").reset_index(drop=True)
-    n = len(df)
-    train_end = int(n * train_ratio)
-    val_end = int(n * (train_ratio + val_ratio))
+    waktu = pd.to_datetime(df["timestamp"])
+    unik = np.sort(waktu.unique())
+    n = len(unik)
+    t_train_akhir = unik[int(n * train_ratio) - 1]
+    t_val_akhir = unik[int(n * (train_ratio + val_ratio)) - 1]
+    gap = np.timedelta64(gap_jam, "h")
 
-    train_df = df.iloc[:train_end].copy()
-    val_df = df.iloc[train_end:val_end].copy()
-    test_df = df.iloc[val_end:].copy()
+    train_df = df[waktu <= t_train_akhir].copy()
+    val_df = df[(waktu > t_train_akhir + gap) & (waktu <= t_val_akhir)].copy()
+    test_df = df[waktu > t_val_akhir + gap].copy()
 
-    print(f"[Split] Total Fitur Siap Latih: {n} | Train: {len(train_df)} | Val: {len(val_df)} | Test: {len(test_df)}")
+    print(f"[Split] Total {len(df)} | Train {len(train_df)} | Val {len(val_df)} | Test {len(test_df)} (jeda {gap_jam} jam antar bagian)")
     return train_df, val_df, test_df
 
 

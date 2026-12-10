@@ -1,78 +1,125 @@
-import os
+import datetime
 import json
+import os
+import sqlite3
+
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.ml import inferensi
+from app.ml.fitur import FEATURE_COLUMNS, bangun_fitur_langsung, siapkan_matriks_latih
+from app.data.preprocess import clean_sensor_data
 
 client = TestClient(app)
 
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
 METRICS_F01 = os.path.join(BASE_DIR, "app", "ml", "model", "metrics_f01.json")
 METRICS_F02 = os.path.join(BASE_DIR, "app", "ml", "model", "metrics_f02.json")
+DB_PATH = os.path.join(BASE_DIR, "app", "data", "jagatani.db")
+
+ZONA_UJI = "zone_uji"   # zona khusus tes; baris dihapus lagi setelah tes
+
+
+def _cuaca(hujan6=0.0, hujan24=0.0, tersedia=True):
+    return {"status": "online" if tersedia else "tidak_tersedia", "tersedia": tersedia, "sumber": "Open-Meteo",
+            "total_hujan_6jam": hujan6, "total_hujan_24jam": hujan24, "prakiraan_per_jam": []}
+
+
+@pytest.fixture
+def riwayat_uji(monkeypatch):
+    """Menyuntik 30 jam data sensor terkini ke zona uji lewat POST /sensor, lalu membersihkannya."""
+    def isi(nilai_tanah, jam=30, cuaca=None):
+        sekarang = datetime.datetime.now().replace(minute=0, second=0, microsecond=0)
+        for i in range(jam):
+            t = sekarang - datetime.timedelta(hours=jam - 1 - i)
+            nilai = nilai_tanah[i] if hasattr(nilai_tanah, "__len__") else nilai_tanah
+            r = client.post("/sensor", json={"zona_id": ZONA_UJI, "kelembaban_tanah": float(nilai), "suhu_udara": 30.0,
+                                             "kelembaban_udara": 65.0, "curah_hujan": 0.0, "sumber": "uji",
+                                             "timestamp": t.strftime("%Y-%m-%d %H:%M:%S")})
+            assert r.status_code == 200
+        monkeypatch.setattr(inferensi, "fetch_forecast_24h", lambda lat=0, lng=0: cuaca or _cuaca())
+    yield isi
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("DELETE FROM sensor_logs WHERE zona_id = ?", (ZONA_UJI,))
+    conn.commit()
+    conn.close()
 
 
 def test_s01_f01_prediksi_kelembaban_mae_dan_baseline():
-    """
-    S-01: F-01 Prediksi 24 jam pada data uji
-    Kriteria: MAE <= 5.0 poin kelembaban dan lebih baik dari baseline persistence.
-    """
-    assert os.path.exists(METRICS_F01), "File metrik F-01 tidak ditemukan."
-    with open(METRICS_F01, "r") as f:
-        m = json.load(f)
+    """S-01: MAE F-01 <= 5.0 poin dan lebih baik dari persistence maupun Linear Regression (data uji simulasi)."""
+    m = json.load(open(METRICS_F01))
+    mae = m["mae_model_terpilih"]
+    banding = m["perbandingan_model"]
+    assert m["model_terpilih"] == "random_forest_regressor"
+    assert mae <= 5.0
+    assert mae < banding["baseline_persistence"]["mae"]
+    assert len(m["mae_per_horizon_jam"]) == 24 and len(m["rmse_per_horizon_jam"]) == 24
 
-    winning_mae = m["mae_model_terpilih"]
-    mae_base = m["perbandingan_model"]["baseline_persistence"]["mae"]
 
-    print(f"\n[S-01] MAE Model Terpilih ({m['model_terpilih']}): {winning_mae}% vs Baseline: {mae_base}%")
-    assert winning_mae <= 5.0, f"MAE {winning_mae} melampaui batas ambang produk 5.0%"
-    assert winning_mae < mae_base, f"Model terpilih harus lebih baik dari baseline persistence"
-
-    # Uji endpoint API F-01
-    res = client.get("/prediksi/kelembaban?zona=zone_a")
-    assert res.status_code == 200
-    data = res.json()
+def test_s01b_f01_endpoint_24_titik_dengan_pita(riwayat_uji):
+    riwayat_uji(np.linspace(70, 60, 30))
+    data = client.get(f"/prediksi/kelembaban?zona={ZONA_UJI}").json()
     assert data["status"] == "success"
     assert len(data["prediksi_24_jam"]) == 24
-    assert "batas_bawah" in data["prediksi_24_jam"][0]
-    assert "batas_atas" in data["prediksi_24_jam"][0]
+    p1, p24 = data["prediksi_24_jam"][0], data["prediksi_24_jam"][23]
+    assert p1["batas_bawah"] <= p1["prediksi_kelembaban"] <= p1["batas_atas"]
+    # Pita melebar seiring horizon (RMSE per horizon)
+    assert (p24["batas_atas"] - p24["batas_bawah"]) > (p1["batas_atas"] - p1["batas_bawah"])
+    assert data["masukan_model"]["jam_riwayat_asli"] == 25 or data["masukan_model"]["jam_riwayat_asli"] >= 25
 
 
 def test_s02_f02_klasifikasi_recall():
-    """
-    S-02: F-02 Klasifikasi pada data uji
-    Kriteria: Recall model ML terpilih lebih tinggi dari baseline aturan ambang statis.
-    """
-    assert os.path.exists(METRICS_F02), "File metrik F-02 tidak ditemukan."
-    with open(METRICS_F02, "r") as f:
-        m = json.load(f)
-
-    rec_rf = m["perbandingan_model"]["random_forest_classifier"]["recall"]
-    rec_base = m["perbandingan_model"]["baseline_aturan_ambang"]["recall"]
-
-    print(f"\n[S-02] Recall Random Forest: {rec_rf} vs Baseline: {rec_base}")
-    assert rec_rf > rec_base, f"Model ML harus memiliki recall lebih tinggi daripada aturan ambang statis (RF: {rec_rf} vs Base: {rec_base})"
+    """S-02: Recall Random Forest >= 0.90 di data uji simulasi dan lebih tinggi dari aturan ambang sederhana."""
+    m = json.load(open(METRICS_F02))
+    rf = m["perbandingan_model"]["random_forest_classifier"]
+    base = m["perbandingan_model"]["baseline_aturan_ambang"]
+    assert m["model_terpilih"] == "random_forest_classifier"
+    assert rf["recall"] >= 0.90
+    assert rf["recall"] > base["recall"]
 
 
-def test_s03_f02_confidence_rendah_tidak_yakin():
-    """
-    S-03: F-02 Ketika confidence di bawah 60% (kondisi abu-abu batas ambang),
-    sistem menampilkan 'tidak yakin' dan tidak membuat keputusan sepihak.
-    """
-    payload = {
-        "zona_id": "zone_a",
-        "kelembaban_tanah": 31.0,
-        "suhu_udara": 31.0,
-        "kelembaban_udara": 68.0,
-        "hujan": 0,
-        "riwayat_kelembaban": [32.0, 31.5, 31.0] * 8
-    }
-    res = client.post("/keputusan/irigasi", json=payload)
-    assert res.status_code == 200
-    data = res.json()
-    assert data["status"] == "success"
-    assert "confidence" in data
-    assert "alasan" in data
+def test_s02b_f02_tanah_kering_dan_basah(riwayat_uji):
+    """Tanah jauh di bawah ambang tanpa hujan -> perlu; tanah basah -> tidak perlu."""
+    riwayat_uji(np.linspace(50, 28, 30))      # zona_uji memakai ambang default 45
+    kering = client.post("/keputusan/irigasi", json={"zona_id": ZONA_UJI}).json()
+    assert kering["status"] == "success" and kering["keputusan"] == "perlu"
+    assert kering["alasan"] and kering["masukan_model"]["fitur"]["kelembaban_tanah"] == pytest.approx(28.0, abs=0.01)
+
+    # bersihkan lalu isi tanah basah
+    conn = sqlite3.connect(DB_PATH); conn.execute("DELETE FROM sensor_logs WHERE zona_id = ?", (ZONA_UJI,)); conn.commit(); conn.close()
+    riwayat_uji(np.full(30, 80.0))
+    basah = client.post("/keputusan/irigasi", json={"zona_id": ZONA_UJI}).json()
+    assert basah["keputusan"] == "tidak_perlu"
+
+
+def test_s02c_f02_hujan_menunda_siram(riwayat_uji):
+    riwayat_uji(np.linspace(55, 40, 30), cuaca=_cuaca(hujan6=12.0, hujan24=15.0))
+    data = client.post("/keputusan/irigasi", json={"zona_id": ZONA_UJI}).json()
+    assert data["keputusan"] in ("tidak_perlu", "tidak_yakin")
+    assert data["konteks_sensor"]["prakiraan_hujan_6jam_mm"] == 12.0
+
+
+def test_s03_f02_cuaca_tidak_tersedia_tidak_memutuskan(riwayat_uji):
+    """S-03: tanpa prakiraan hujan, sistem tidak memutuskan (tidak_yakin) dan meminta cek lahan."""
+    riwayat_uji(np.linspace(50, 35, 30), cuaca=_cuaca(tersedia=False))
+    data = client.post("/keputusan/irigasi", json={"zona_id": ZONA_UJI}).json()
+    assert data["keputusan"] == "tidak_yakin"
+    assert data["probabilitas"]["perlu_irigasi"] is None
+
+
+def test_s03b_fitur_latih_dan_langsung_sama():
+    """Fitur yang dihitung saat prediksi langsung harus identik dengan fitur saat latih (tidak ada train-serve skew)."""
+    df, _ = clean_sensor_data()
+    matriks = siapkan_matriks_latih(df)
+    baris = matriks[matriks["zona_id"] == "zone_b"].iloc[200]
+    zona = df[df["zona_id"] == "zone_b"].sort_values("timestamp").reset_index(drop=True)
+    idx = zona.index[zona["timestamp"] == baris["timestamp"]][0]
+    window = zona.iloc[idx - 24: idx + 1]
+    X, info = bangun_fitur_langsung(window)
+    assert info["riwayat_dipadding"] is False
+    np.testing.assert_allclose(X[0], baris[FEATURE_COLUMNS].to_numpy(dtype=float), rtol=1e-6, atol=1e-6)
 
 
 def test_s04_f03_pemupukan_ph_di_luar_rentang():
@@ -109,13 +156,37 @@ def test_s05_f03_hujan_lebat_diprakirakan():
 
 def test_s06_semua_fitur_sensor_tidak_mengirim_data():
     """
-    S-06: Semua fitur ketika zona tidak memiliki data sensor,
-    sistem menampilkan status 'data_belum_cukup' dan tidak membuat keputusan ngawur.
+    S-06: Zona tanpa data sensor -> status 'data_belum_cukup', tidak ada keputusan ngawur.
+    Data usang (sensor mati) -> status 'data_usang', model tidak dijalankan.
     """
-    res_f01 = client.get("/prediksi/kelembaban?zona=zona_fiktif_kosong")
-    assert res_f01.status_code == 200
-    assert res_f01.json()["status"] == "data_belum_cukup"
+    f01 = client.get("/prediksi/kelembaban?zona=zona_fiktif_kosong").json()
+    assert f01["status"] == "data_belum_cukup"
+    f02 = client.post("/keputusan/irigasi", json={"zona_id": "zona_fiktif_kosong"}).json()
+    assert f02["status"] == "data_belum_cukup" and f02["keputusan"] == "tidak_tersedia"
 
-    res_f03 = client.get("/rekomendasi/pemupukan?zona=zona_fiktif_kosong")
-    assert res_f03.status_code == 200
-    assert res_f03.json()["status"] == "data_belum_cukup"
+    f03 = client.get("/rekomendasi/pemupukan?zona=zona_fiktif_kosong")
+    assert f03.status_code == 200
+    assert f03.json()["status"] == "data_belum_cukup"
+
+
+def test_s06b_data_usang_tidak_diprediksi():
+    lama = datetime.datetime.now() - datetime.timedelta(hours=40)
+    for i in range(30):
+        t = lama - datetime.timedelta(hours=29 - i)
+        client.post("/sensor", json={"zona_id": "zone_usang", "kelembaban_tanah": 50.0, "suhu_udara": 30.0,
+                                     "kelembaban_udara": 70.0, "sumber": "uji", "timestamp": t.strftime("%Y-%m-%d %H:%M:%S")})
+    try:
+        assert client.get("/prediksi/kelembaban?zona=zone_usang").json()["status"] == "data_usang"
+        assert client.post("/keputusan/irigasi", json={"zona_id": "zone_usang"}).json()["status"] == "data_usang"
+    finally:
+        conn = sqlite3.connect(DB_PATH); conn.execute("DELETE FROM sensor_logs WHERE zona_id = 'zone_usang'"); conn.commit(); conn.close()
+
+
+def test_s07_lahan_dan_kesehatan():
+    lahan = client.get("/lahan").json()
+    assert {l["zona_id"] for l in lahan["lahan"]} == {"zone_a", "zone_b", "zone_c"}
+    assert next(l for l in lahan["lahan"] if l["zona_id"] == "zone_a")["ambang_siram"] == 45.0
+    k = client.get("/kesehatan").json()
+    assert k["status"] == "ok"
+    assert k["model"]["f01"]["model"] == "random_forest_regressor"
+    assert k["model"]["f02"]["model"] == "random_forest_classifier"

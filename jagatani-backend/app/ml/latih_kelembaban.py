@@ -1,123 +1,116 @@
-import os
+"""
+Latih F-01: prediksi kelembaban tanah 1..24 jam ke depan (Random Forest, multi-output).
+
+X : FEATURE_COLUMNS (19 fitur, lihat app/ml/fitur.py)
+y : target_h1 .. target_h24 (kelembaban tanah 1..24 jam ke depan, persen)
+Model produksi: Random Forest. Pembanding: persistence (ulang nilai sekarang) dan Linear Regression.
+"""
 import json
+import os
+
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LinearRegression
 
-from app.ml.fitur import extract_features, FEATURE_COLUMNS
 from app.data.preprocess import clean_sensor_data, split_data_time_based
-from app.ml.evaluasi import evaluate_regression
+from app.ml.evaluasi import evaluate_regression, mae_per_horizon, rmse_per_horizon
+from app.ml.fitur import FEATURE_COLUMNS, KETERANGAN_FITUR, TARGET_F01, siapkan_matriks_latih
+from app.ml.model_rf import RandomForestPerubahan
 
 MODEL_DIR = os.path.join(os.path.dirname(__file__), "model")
 MODEL_PATH = os.path.join(MODEL_DIR, "model_kelembaban_f01.joblib")
 METRICS_PATH = os.path.join(MODEL_DIR, "metrics_f01.json")
 
+RF_PARAMS = dict(n_estimators=150, max_depth=12, min_samples_leaf=5, random_state=42, n_jobs=-1)
+
 
 def train_f01_models():
-    """
-    Pelatihan & Evaluasi Model F-01: Prediksi Kelembaban Tanah 24 Jam ke Depan.
-    Model dibandingkan secara objektif pada set uji murni (15% data akhir = 627 sampel).
-    """
     os.makedirs(MODEL_DIR, exist_ok=True)
-    
-    print("[F-01] Membaca data simulasi sensor bersih...")
+
     df_clean, stats = clean_sensor_data()
-    
-    print("[F-01] Ekstraksi fitur lag, rolling, dan prakiraan cuaca...")
-    df_feat = extract_features(df_clean)
-    
-    print("[F-01] Split data kronologis (70% Train, 15% Val, 15% Test)...")
-    train_df, val_df, test_df = split_data_time_based(df_feat)
-    
-    target_cols = [f"target_h{h}" for h in range(1, 25)]
-    
-    X_train = train_df[FEATURE_COLUMNS].values
-    y_train = train_df[target_cols].values
-    
-    X_val = val_df[FEATURE_COLUMNS].values
-    y_val = val_df[target_cols].values
-    
-    X_test = test_df[FEATURE_COLUMNS].values
-    y_test = test_df[target_cols].values
-    
-    print(f"[F-01] Matriks Fitur: Train={X_train.shape}, Val={X_val.shape}, Test={X_test.shape}")
+    matriks = siapkan_matriks_latih(df_clean)
+    train_df, val_df, test_df = split_data_time_based(matriks)
 
-    # 1. Baseline Model: Persistence (mengulang nilai kelembaban t saat ini untuk seluruh 24 jam)
-    y_pred_baseline = np.repeat(X_test[:, 0:1], 24, axis=1)
-    eval_baseline = evaluate_regression(y_test, y_pred_baseline)
-    print(f"[F-01] Baseline Persistence -> MAE: {eval_baseline['mae']}%, RMSE: {eval_baseline['rmse']}%")
+    X_train, y_train = train_df[FEATURE_COLUMNS].values, train_df[TARGET_F01].values
+    X_test, y_test = test_df[FEATURE_COLUMNS].values, test_df[TARGET_F01].values
 
-    # 2. Random Forest Regressor Multi-Output
-    print("[F-01] Melatih Random Forest Regressor...")
-    rf_model = RandomForestRegressor(
-        n_estimators=100,
-        max_depth=12,
-        min_samples_split=4,
-        random_state=42,
-        n_jobs=-1
-    )
-    rf_model.fit(X_train, y_train)
+    # Pembanding 1: persistence (kelembaban jam depan dianggap sama dengan sekarang)
+    pred_base = np.repeat(X_test[:, [0]], 24, axis=1)
+    eval_base = evaluate_regression(y_test, pred_base)
 
-    y_pred_val = rf_model.predict(X_val)
-    eval_val = evaluate_regression(y_val, y_pred_val)
-    print(f"[F-01] Random Forest (Val)  -> MAE: {eval_val['mae']}%, RMSE: {eval_val['rmse']}%")
+    # Pembanding 2: Linear Regression
+    lr = LinearRegression().fit(X_train, y_train)
+    pred_lr = lr.predict(X_test)
+    eval_lr = evaluate_regression(y_test, pred_lr)
 
-    y_pred_rf = rf_model.predict(X_test)
-    eval_rf = evaluate_regression(y_test, y_pred_rf)
-    print(f"[F-01] Random Forest (Test) -> MAE: {eval_rf['mae']}%, RMSE: {eval_rf['rmse']}%")
+    # Produksi: Random Forest
+    rf = RandomForestPerubahan(**RF_PARAMS).fit(X_train, y_train)
+    pred_rf = rf.predict(X_test)
+    eval_rf = evaluate_regression(y_test, pred_rf)
 
-    winning_model = rf_model
-    winning_name = "random_forest_regressor"
-    winning_eval = eval_rf
-    best_preds = y_pred_rf
-    alasan = (
-        "Random Forest Regressor Multi-Output dipilih sebagai model produksi F-01 karena menghasilkan "
-        f"MAE {eval_rf['mae']}% dan RMSE {eval_rf['rmse']}% pada set uji murni, mengungguli Baseline Persistence "
-        f"(MAE {eval_baseline['mae']}%, RMSE {eval_baseline['rmse']}%) dan lolos batas produk <= 5.0%."
-    )
+    print(f"[F-01] Persistence      MAE {eval_base['mae']}  RMSE {eval_base['rmse']}")
+    print(f"[F-01] Linear Regression MAE {eval_lr['mae']}  RMSE {eval_lr['rmse']}")
+    print(f"[F-01] Random Forest     MAE {eval_rf['mae']}  RMSE {eval_rf['rmse']}")
 
-    # Perhitungan MAE dan RMSE per horizon penting
-    horizon_mae = {
-        "1_jam": float(np.mean(np.abs(y_test[:, 0] - best_preds[:, 0]))),
-        "6_jam": float(np.mean(np.abs(y_test[:, 5] - best_preds[:, 5]))),
-        "12_jam": float(np.mean(np.abs(y_test[:, 11] - best_preds[:, 11]))),
-        "24_jam": float(np.mean(np.abs(y_test[:, 23] - best_preds[:, 23]))),
+    rmse_h = rmse_per_horizon(y_test, pred_rf)
+    mae_h = mae_per_horizon(y_test, pred_rf)
+
+    # Contoh nyata: satu baris data uji -> X yang dimasukkan -> y aktual vs prediksi
+    idx = int(len(test_df) // 2)
+    baris = test_df.iloc[idx]
+    contoh = {
+        "zona_id": str(baris["zona_id"]),
+        "timestamp": str(baris["timestamp"]),
+        "X_masukan": {k: round(float(baris[k]), 3) for k in FEATURE_COLUMNS},
+        "y_aktual": {f"jam_{h}": round(float(baris[f"target_h{h}"]), 2) for h in (1, 6, 12, 24)},
+        "y_prediksi": {f"jam_{h}": round(float(pred_rf[idx, h - 1]), 2) for h in (1, 6, 12, 24)},
     }
 
-    # Simpan model pemenang
-    joblib.dump(winning_model, MODEL_PATH)
-    print(f"[F-01] Model terbaik ({winning_name}) disimpan ke {MODEL_PATH}")
+    pentingnya = sorted(zip(FEATURE_COLUMNS, rf.feature_importances_), key=lambda x: -x[1])
+    joblib.dump(rf, MODEL_PATH, compress=3)
 
-    metrics_summary = {
+    metrics = {
         "fitur_id": "F-01",
         "nama_fitur": "Prediksi kelembaban tanah 24 jam ke depan",
         "tanggal_latih": str(pd.Timestamp.now()),
+        "model_terpilih": "random_forest_regressor",
+        "jenis_data": "sintetis (generator, bukan pengukuran lapangan)",
         "jumlah_sampel_latih": int(len(train_df)),
         "jumlah_sampel_validasi": int(len(val_df)),
         "jumlah_sampel_uji": int(len(test_df)),
+        "x_fitur": [{"nama": k, "keterangan": KETERANGAN_FITUR[k]} for k in FEATURE_COLUMNS],
+        "y_target": "kelembaban tanah (%) pada jam t+1 sampai t+24 (24 keluaran). Model mempelajari perubahannya dari kelembaban sekarang.",
+        "hyperparameter_rf": RF_PARAMS,
         "perbandingan_model": {
-            "baseline_persistence": eval_baseline,
-            "random_forest_regressor": eval_rf
+            "baseline_persistence": eval_base,
+            "linear_regression": eval_lr,
+            "random_forest_regressor": eval_rf,
         },
-        "evaluasi_validasi": eval_val,
-        "model_terpilih": winning_name,
-        "alasan_pemilihan": alasan,
-        "rmse_model_terpilih": winning_eval["rmse"],
-        "mae_model_terpilih": winning_eval["mae"],
-        "mae_per_horizon": {k: round(v, 3) for k, v in horizon_mae.items()},
+        "alasan_pemilihan": (
+            "Random Forest dipakai sebagai model produksi (satu keluarga model dengan F-02). Pada data uji, MAE Random Forest "
+            f"{eval_rf['mae']} lebih rendah dari Linear Regression {eval_lr['mae']} dan persistence {eval_base['mae']}."
+        ),
+        "mae_model_terpilih": eval_rf["mae"],
+        "rmse_model_terpilih": eval_rf["rmse"],
+        "mae_per_horizon_jam": mae_h,
+        "rmse_per_horizon_jam": rmse_h,
+        "fitur_terpenting": {k: round(float(v), 4) for k, v in pentingnya[:6]},
+        "contoh_masukan_keluaran": contoh,
+        "catatan": [
+            "Seluruh angka dari data sintetis. Belum divalidasi dengan sensor fisik.",
+            "Pita ketidakpastian di API memakai RMSE per horizon dari data uji.",
+        ],
         "kriteria_produk": {
             "target_mae": "<= 5.0 persen poin kelembaban",
-            "hasil_mae_tercapai": winning_eval["mae"],
-            "status_kriteria": "LOLOS" if winning_eval["mae"] <= 5.0 else "PERLU ITERASI"
-        }
+            "hasil_mae_tercapai": eval_rf["mae"],
+            "status_kriteria": "LOLOS" if eval_rf["mae"] <= 5.0 else "PERLU ITERASI",
+        },
     }
-
     with open(METRICS_PATH, "w") as f:
-        json.dump(metrics_summary, f, indent=2)
-    print(f"[F-01] Laporan metrik disimpan ke {METRICS_PATH}")
-
-    return winning_model, metrics_summary
+        json.dump(metrics, f, indent=2, ensure_ascii=False)
+    print(f"[F-01] Model dan metrik disimpan di {MODEL_DIR} ({os.path.getsize(MODEL_PATH)/1e6:.1f} MB)")
+    return rf, metrics
 
 
 if __name__ == "__main__":

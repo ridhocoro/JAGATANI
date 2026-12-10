@@ -1,33 +1,31 @@
 import numpy as np
-import pandas as pd
-from typing import Dict, Any
-from sklearn.metrics import mean_absolute_error, mean_squared_error, precision_score, recall_score, f1_score, accuracy_score
+from typing import Dict, List
+from sklearn.metrics import (mean_absolute_error, mean_squared_error, precision_score,
+                             recall_score, f1_score, accuracy_score)
 
 
 def evaluate_regression(y_true: np.ndarray, y_pred: np.ndarray) -> Dict[str, float]:
-    """
-    Menghitung MAE dan RMSE untuk evaluasi regresi kelembaban tanah 24 jam (F-01).
-    """
-    mae = float(mean_absolute_error(y_true, y_pred))
-    rmse = float(np.sqrt(mean_squared_error(y_true, y_pred)))
+    """MAE dan RMSE (satuan: poin persen kelembaban) untuk F-01, dirata-rata atas 24 horizon."""
     return {
-        "mae": round(mae, 3),
-        "rmse": round(rmse, 3)
+        "mae": round(float(mean_absolute_error(y_true, y_pred)), 3),
+        "rmse": round(float(np.sqrt(mean_squared_error(y_true, y_pred))), 3),
     }
 
 
+def rmse_per_horizon(y_true: np.ndarray, y_pred: np.ndarray) -> List[float]:
+    """RMSE tiap horizon 1..24 jam. Dipakai untuk pita ketidakpastian yang melebar seiring horizon."""
+    return [round(float(np.sqrt(np.mean((y_true[:, h] - y_pred[:, h]) ** 2))), 3) for h in range(y_true.shape[1])]
+
+
+def mae_per_horizon(y_true: np.ndarray, y_pred: np.ndarray) -> List[float]:
+    return [round(float(np.mean(np.abs(y_true[:, h] - y_pred[:, h]))), 3) for h in range(y_true.shape[1])]
+
+
 def evaluate_classification(y_true: np.ndarray, y_pred: np.ndarray) -> Dict[str, float]:
-    """
-    Menghitung Precision, Recall, F1, dan Akurasi untuk klasifikasi irigasi (F-02).
-    Fokus utama: Recall kelas 'perlu irigasi' (kelas 1).
-    """
-    prec = float(precision_score(y_true, y_pred, pos_label=1, zero_division=0))
-    rec = float(recall_score(y_true, y_pred, pos_label=1, zero_division=0))
-    f1 = float(f1_score(y_true, y_pred, pos_label=1, zero_division=0))
-    acc = float(accuracy_score(y_true, y_pred))
+    """Precision, recall, F1, dan akurasi untuk F-02. Fokus utama: recall kelas 1 (perlu siram)."""
     return {
-        "precision": round(prec, 3),
-        "recall": round(rec, 3),
-        "f1": round(f1, 3),
-        "accuracy": round(acc, 3)
+        "precision": round(float(precision_score(y_true, y_pred, pos_label=1, zero_division=0)), 3),
+        "recall": round(float(recall_score(y_true, y_pred, pos_label=1, zero_division=0)), 3),
+        "f1": round(float(f1_score(y_true, y_pred, pos_label=1, zero_division=0)), 3),
+        "accuracy": round(float(accuracy_score(y_true, y_pred)), 3),
     }
