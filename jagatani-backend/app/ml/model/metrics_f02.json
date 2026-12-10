@@ -1,107 +1,207 @@
 {
   "fitur_id": "F-02",
   "nama_fitur": "Klasifikasi keputusan irigasi (perlu / tidak perlu)",
-  "tanggal_latih": "2026-12-10 00:11:29.822073",
-  "jenis_data": "SIMULASI (generator.py), 3 zona x 60 hari; bukan data lapangan",
-  "catatan_jujur": "Jumlah kejadian 'perlu' sangat sedikit, sehingga metrik sangat bervariasi. Fitur hujan masa depan tidak dipakai agar tidak ada kebocoran.",
-  "fitur": [
-    "kelembaban_tanah",
-    "soil_h_lag3",
-    "soil_h_roll6",
-    "soil_h_diff3",
-    "suhu_udara",
-    "kelembaban_udara",
-    "hujan",
-    "hour_sin",
-    "hour_cos"
+  "tanggal_latih": "2026-12-10 08:11:58.106742",
+  "model_terpilih": "random_forest_classifier",
+  "jenis_data": "sintetis (generator, bukan pengukuran lapangan)",
+  "x_fitur": [
+    {
+      "nama": "kelembaban_tanah",
+      "keterangan": "Kelembaban tanah saat ini (sensor tanah, %)"
+    },
+    {
+      "nama": "soil_lag1",
+      "keterangan": "Kelembaban tanah 1 jam lalu"
+    },
+    {
+      "nama": "soil_lag3",
+      "keterangan": "Kelembaban tanah 3 jam lalu"
+    },
+    {
+      "nama": "soil_lag6",
+      "keterangan": "Kelembaban tanah 6 jam lalu"
+    },
+    {
+      "nama": "soil_lag12",
+      "keterangan": "Kelembaban tanah 12 jam lalu"
+    },
+    {
+      "nama": "soil_lag24",
+      "keterangan": "Kelembaban tanah 24 jam lalu"
+    },
+    {
+      "nama": "soil_roll6",
+      "keterangan": "Rata-rata kelembaban tanah 6 jam terakhir"
+    },
+    {
+      "nama": "soil_roll24",
+      "keterangan": "Rata-rata kelembaban tanah 24 jam terakhir"
+    },
+    {
+      "nama": "soil_diff3",
+      "keterangan": "Perubahan kelembaban tanah dalam 3 jam terakhir"
+    },
+    {
+      "nama": "suhu_udara",
+      "keterangan": "Suhu udara saat ini (C)"
+    },
+    {
+      "nama": "kelembaban_udara",
+      "keterangan": "Kelembaban udara saat ini (%)"
+    },
+    {
+      "nama": "hujan_sekarang",
+      "keterangan": "Sensor hujan: 1 bila sedang hujan"
+    },
+    {
+      "nama": "hujan_3j",
+      "keterangan": "Hujan terukur 3 jam terakhir (mm)"
+    },
+    {
+      "nama": "prakiraan_hujan_6j",
+      "keterangan": "Prakiraan hujan 6 jam ke depan (Open-Meteo, mm)"
+    },
+    {
+      "nama": "prakiraan_hujan_24j",
+      "keterangan": "Prakiraan hujan 24 jam ke depan (Open-Meteo, mm)"
+    },
+    {
+      "nama": "hour_sin",
+      "keterangan": "Jam dalam sehari (sin)"
+    },
+    {
+      "nama": "hour_cos",
+      "keterangan": "Jam dalam sehari (cos)"
+    },
+    {
+      "nama": "ambang_siram",
+      "keterangan": "Ambang siram tanaman di zona (%)"
+    },
+    {
+      "nama": "selisih_ambang",
+      "keterangan": "Jarak kelembaban tanah dari ambang (%)"
+    }
   ],
-  "jumlah_sampel": {
-    "total": 4311,
-    "pengembangan": 3664,
-    "test": 647,
-    "positif_total": 46
+  "y_target": "1 = kelembaban tanah turun di bawah ambang tanaman dalam 6 jam ke depan DAN hujan nyata 6 jam ke depan < 1 mm; 0 = selain itu",
+  "hyperparameter_rf": {
+    "n_estimators": 200,
+    "max_depth": 10,
+    "min_samples_leaf": 3,
+    "class_weight": "balanced",
+    "random_state": 42,
+    "n_jobs": -1
   },
-  "validasi_silang_deret_waktu": {
-    "jumlah_lipatan_dipakai": 2,
-    "hasil": {
-      "logistic_regression": {
-        "precision": {
-          "rata": 0.483,
-          "simpang_baku": 0.062
-        },
-        "recall": {
-          "rata": 0.833,
-          "simpang_baku": 0.167
-        },
-        "f1": {
-          "rata": 0.596,
-          "simpang_baku": 0.004
-        },
-        "pr_auc": {
-          "rata": 0.761,
-          "simpang_baku": 0.083
-        }
-      },
-      "random_forest_d4": {
-        "precision": {
-          "rata": 0.721,
-          "simpang_baku": 0.006
-        },
-        "recall": {
-          "rata": 0.917,
-          "simpang_baku": 0.083
-        },
-        "f1": {
-          "rata": 0.806,
-          "simpang_baku": 0.036
-        },
-        "pr_auc": {
-          "rata": 0.862,
-          "simpang_baku": 0.138
-        }
-      },
-      "random_forest_d6": {
-        "precision": {
-          "rata": 0.721,
-          "simpang_baku": 0.006
-        },
-        "recall": {
-          "rata": 0.917,
-          "simpang_baku": 0.083
-        },
-        "f1": {
-          "rata": 0.806,
-          "simpang_baku": 0.036
-        },
-        "pr_auc": {
-          "rata": 0.861,
-          "simpang_baku": 0.139
-        }
-      }
+  "ambang_keputusan_skor": 0.5,
+  "ambang_tidak_yakin_bawah": 0.35,
+  "cara_memilih_ambang": "Tetap 0.5. Data validasi hanya berisi sedikit kasus positif sehingga terlalu noisy untuk menyetel ambang; hasil di validasi dilaporkan sebagai pemeriksaan kewajaran.",
+  "distribusi_sampel": {
+    "train": {
+      "total": 4434,
+      "kelas_0_tidak_perlu": 3203,
+      "kelas_1_perlu": 1231,
+      "persen_kelas_1": 27.76
+    },
+    "validasi": {
+      "total": 879,
+      "kelas_0_tidak_perlu": 841,
+      "kelas_1_perlu": 38,
+      "persen_kelas_1": 4.32
+    },
+    "test": {
+      "total": 879,
+      "kelas_0_tidak_perlu": 776,
+      "kelas_1_perlu": 103,
+      "persen_kelas_1": 11.72
     }
   },
-  "model_terpilih": "random_forest_d4",
-  "test_sekali": {
-    "model": {
-      "precision": 1.0,
-      "recall": 0.9166666666666666,
-      "f1": 0.9565217391304348,
-      "pr_auc": 1.0,
-      "jumlah_positif": 12,
-      "jumlah_sampel": 647
+  "perbandingan_model": {
+    "baseline_aturan_ambang": {
+      "precision": 0.856,
+      "recall": 0.748,
+      "f1": 0.798,
+      "accuracy": 0.956,
+      "tp": 77,
+      "fn": 26,
+      "tn": 763,
+      "fp": 13
+    },
+    "logistic_regression": {
+      "precision": 0.944,
+      "recall": 0.981,
+      "f1": 0.962,
+      "accuracy": 0.991,
+      "tp": 101,
+      "fn": 2,
+      "tn": 770,
+      "fp": 6
+    },
+    "random_forest_classifier": {
+      "precision": 0.805,
+      "recall": 0.961,
+      "f1": 0.876,
+      "accuracy": 0.968,
+      "tp": 99,
+      "fn": 4,
+      "tn": 752,
+      "fp": 24
+    },
+    "random_forest_pada_data_validasi": {
+      "precision": 0.925,
+      "recall": 0.974,
+      "f1": 0.949,
+      "accuracy": 0.995,
+      "tp": 37,
+      "fn": 1,
+      "tn": 838,
+      "fp": 3
     }
   },
-  "baseline_aturan_ambang_test": {
-    "precision": 1.0,
-    "recall": 0.6666666666666666,
-    "f1": 0.8
+  "persen_uji_tidak_yakin": 1.5,
+  "alasan_pemilihan": "Random Forest dipakai untuk F-02 (satu keluarga model dengan F-01). Pada data sintetis ini Logistic Regression memberi F1 yang setara atau sedikit lebih tinggi, karena label dibangkitkan dari dinamika yang hampir linier. Random Forest tetap dipilih agar model bisa menangkap hubungan non-linier pada data lapangan nanti. Keputusan ini perlu diuji ulang dengan data sensor nyata.",
+  "fitur_terpenting": {
+    "selisih_ambang": 0.3549,
+    "kelembaban_tanah": 0.1759,
+    "soil_roll6": 0.0858,
+    "soil_lag1": 0.0779,
+    "soil_lag3": 0.0716,
+    "soil_lag24": 0.0414
   },
-  "alasan_pemilihan": "random_forest_d4 dipilih karena PR-AUC rata-rata tertinggi pada validasi silang deret waktu. Test set hanya dipakai sekali untuk laporan akhir.",
-  "top_fitur_explainability": {
-    "kelembaban_tanah": 0.4008,
-    "soil_h_roll6": 0.3435,
-    "soil_h_lag3": 0.2236,
-    "kelembaban_udara": 0.0085,
-    "soil_h_diff3": 0.0083
+  "contoh_masukan_keluaran": {
+    "zona_id": "zone_a",
+    "timestamp": "2026-11-18 14:00:00",
+    "X_masukan": {
+      "kelembaban_tanah": 40.85,
+      "soil_lag1": 41.77,
+      "soil_lag3": 42.7,
+      "soil_lag6": 43.72,
+      "soil_lag12": 44.9,
+      "soil_lag24": 45.84,
+      "soil_roll6": 42.382,
+      "soil_roll24": 44.12,
+      "soil_diff3": -1.85,
+      "suhu_udara": 30.97,
+      "kelembaban_udara": 59.67,
+      "hujan_sekarang": 0.0,
+      "hujan_3j": 0.0,
+      "prakiraan_hujan_6j": 0.0,
+      "prakiraan_hujan_24j": 0.0,
+      "hour_sin": -0.5,
+      "hour_cos": -0.866,
+      "ambang_siram": 45.0,
+      "selisih_ambang": -4.15
+    },
+    "y_aktual": 1,
+    "skor_perlu_siram": 0.999,
+    "keputusan": "perlu"
+  },
+  "catatan": [
+    "Seluruh angka dari data sintetis. Belum divalidasi dengan sensor fisik.",
+    "Skor adalah proporsi suara pohon, bukan probabilitas terkalibrasi.",
+    "Label dibangun dari aturan ambang tanaman yang diterapkan ke kelembaban masa depan di data simulasi."
+  ],
+  "kriteria_produk": {
+    "target_recall_perlu": ">= 0.9",
+    "hasil_recall_tercapai": 0.961,
+    "status_kriteria": "LOLOS"
   }
 }

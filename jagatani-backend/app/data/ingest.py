@@ -9,13 +9,16 @@ from typing import Dict, Any, Optional
 import requests
 
 from app.aktuator.status import on_mqtt_status_message
+from app.zona import ZONA
+
+DEFAULT_ZONA = os.getenv("DEFAULT_ZONA", "zone_a")
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "jagatani.db")
 LAT = float(os.getenv("DEFAULT_LAT", "-6.5971"))
 LNG = float(os.getenv("DEFAULT_LNG", "106.8060"))
 MIN_INTERVAL_DETIK = 60  # simpan maksimal 1 data per zona per menit
 
-TOPIC_SENSOR = os.getenv("MQTT_SENSOR_TOPIC", "jagatani/sensor/#")
+TOPICS_SENSOR = [t.strip() for t in os.getenv("MQTT_SENSOR_TOPIC", "jagatani/sensor/#,zigbee2mqtt/sensor_lahan").split(",") if t.strip()]
 TOPIC_STATUS = "jagatani/aktuator/status/#"
 PREFIX_STATUS = "jagatani/aktuator/status/"
 
@@ -34,12 +37,14 @@ CREATE_SQL = """
         intensitas_cahaya REAL,
         curah_hujan REAL,
         hujan INTEGER,
-        status_pompa INTEGER
+        status_pompa INTEGER,
+        sumber TEXT DEFAULT 'sensor'
     )
 """
 
 KOLOM = ("id, timestamp, zona_id, kelembaban_tanah, ph_tanah, suhu_udara, "
          "kelembaban_udara, suhu_tanah, intensitas_cahaya, curah_hujan, hujan, status_pompa")
+KOLOM_LAMA = KOLOM  # kolom yang pasti ada di tabel versi lama
 
 
 def init_db():
@@ -52,8 +57,11 @@ def init_db():
     if ph_wajib:
         cur.execute("ALTER TABLE sensor_logs RENAME TO sensor_logs_lama")
         cur.execute(CREATE_SQL.format(name="sensor_logs"))
-        cur.execute(f"INSERT INTO sensor_logs ({KOLOM}) SELECT {KOLOM} FROM sensor_logs_lama")
+        cur.execute(f"INSERT INTO sensor_logs ({KOLOM_LAMA}) SELECT {KOLOM_LAMA} FROM sensor_logs_lama")
         cur.execute("DROP TABLE sensor_logs_lama")
+    kolom = [row[1] for row in cur.execute("PRAGMA table_info(sensor_logs)").fetchall()]
+    if "sumber" not in kolom:
+        cur.execute("ALTER TABLE sensor_logs ADD COLUMN sumber TEXT DEFAULT 'sensor'")
     conn.commit()
     conn.close()
 
@@ -83,12 +91,14 @@ def ambil_cuaca_sekarang() -> Optional[Dict[str, float]]:
         return None
 
 
-def save_sensor_reading(data: Dict[str, Any]) -> Optional[int]:
+def save_sensor_reading(data: Dict[str, Any], throttle: bool = True) -> Optional[int]:
     """
-    Menyimpan data kelembapan tanah dari ESP32.
-    Payload minimal: {"zona_id": "zone_a", "kelembaban_tanah": 45}
-    Waktu diambil dari server. Suhu dan kelembapan udara diambil dari Open-Meteo.
-    Jika Open-Meteo gagal, data tidak disimpan agar tidak ada nilai palsu.
+    Menyimpan satu pembacaan sensor ke sensor_logs.
+    Payload minimal: {"zona_id": "zone_a", "kelembaban_tanah": 45}  (atau "soil_moisture").
+    - suhu_udara / kelembaban_udara / curah_hujan: dari payload bila ada; jika tidak, dari Open-Meteo.
+      Jika keduanya tidak tersedia, data tidak disimpan (tidak ada nilai palsu).
+    - timestamp: dari payload bila ada (replay/uji); jika tidak, waktu server.
+    - throttle=True membatasi 1 data per zona per menit (listener MQTT). POST /sensor memakai throttle=False.
     """
     zona = str(data.get("zona_id", "zone_a"))
     soil = data.get("kelembaban_tanah", data.get("soil_moisture"))
@@ -96,15 +106,21 @@ def save_sensor_reading(data: Dict[str, Any]) -> Optional[int]:
         raise ValueError("kelembaban_tanah tidak ditemukan dalam payload")
 
     now = time.time()
-    if now - _last_saved.get(zona, 0) < MIN_INTERVAL_DETIK:
+    if throttle and now - _last_saved.get(zona, 0) < MIN_INTERVAL_DETIK:
         return None
 
-    cuaca = ambil_cuaca_sekarang()
-    if cuaca is None:
-        return None
+    suhu, lembap, hujan_mm = data.get("suhu_udara"), data.get("kelembaban_udara"), data.get("curah_hujan")
+    if suhu is None or lembap is None:
+        cuaca = ambil_cuaca_sekarang()
+        if cuaca is None:
+            return None
+        suhu = cuaca["suhu_udara"] if suhu is None else suhu
+        lembap = cuaca["kelembaban_udara"] if lembap is None else lembap
+        hujan_mm = cuaca["curah_hujan"] if hujan_mm is None else hujan_mm
+    hujan_mm = float(hujan_mm or 0.0)
 
-    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    hujan = 1 if cuaca["curah_hujan"] > 0 else 0
+    ts = str(data.get("timestamp") or datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    sumber = str(data.get("sumber", "sensor"))
 
     init_db()
     conn = sqlite3.connect(DB_PATH)
@@ -113,17 +129,18 @@ def save_sensor_reading(data: Dict[str, Any]) -> Optional[int]:
         """
         INSERT INTO sensor_logs
         (timestamp, zona_id, kelembaban_tanah, ph_tanah, suhu_udara, kelembaban_udara,
-         suhu_tanah, intensitas_cahaya, curah_hujan, hujan, status_pompa)
-        VALUES (?, ?, ?, NULL, ?, ?, NULL, NULL, ?, ?, NULL)
+         suhu_tanah, intensitas_cahaya, curah_hujan, hujan, status_pompa, sumber)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, NULL, ?)
         """,
-        (ts, zona, float(soil), cuaca["suhu_udara"], cuaca["kelembaban_udara"],
-         cuaca["curah_hujan"], hujan),
+        (ts, zona, float(soil), data.get("ph_tanah"), float(suhu), float(lembap),
+         hujan_mm, 1 if hujan_mm > 0 else 0, sumber),
     )
     conn.commit()
     rid = cur.lastrowid
     conn.close()
-    _last_saved[zona] = now
-    print(f"[Ingest] Data {zona} tersimpan id={rid} kelembaban={soil}%")
+    if throttle:
+        _last_saved[zona] = now
+    print(f"[Ingest] Data {zona} tersimpan id={rid} kelembaban={soil}% sumber={sumber}")
     return rid
 
 
@@ -139,9 +156,10 @@ def _run_listener():
 
     def on_connect(client, userdata, flags, reason_code, properties):
         print(f"[MQTT Listener] Terhubung (rc={reason_code})")
-        client.subscribe(TOPIC_SENSOR, qos=1)
+        for t in TOPICS_SENSOR:
+            client.subscribe(t, qos=1)
         client.subscribe(TOPIC_STATUS, qos=1)
-        print(f"[MQTT Listener] Subscribe ke {TOPIC_SENSOR} dan {TOPIC_STATUS}")
+        print(f"[MQTT Listener] Subscribe ke {TOPICS_SENSOR} dan {TOPIC_STATUS}")
 
     def on_message(client, userdata, msg):
         # Status pompa dari ESP32 -> perbarui cache dan status aksi
@@ -155,7 +173,9 @@ def _run_listener():
             if not isinstance(payload, dict):
                 return
             if "zona_id" not in payload:
-                payload["zona_id"] = msg.topic.split("/")[-1]
+                zona_topik = msg.topic.split("/")[-1]
+                # topik seperti 'zigbee2mqtt/sensor_lahan' bukan nama zona -> pakai zona bawaan
+                payload["zona_id"] = zona_topik if zona_topik in ZONA else DEFAULT_ZONA
             save_sensor_reading(payload)
         except Exception as e:
             print(f"[MQTT Listener] Gagal memproses pesan dari {msg.topic}: {e}")
