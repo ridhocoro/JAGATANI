@@ -223,3 +223,48 @@ def test_f02_tanpa_fitur_prakiraan():
         met = json.load(f)
     assert not any("prakiraan" in x["nama"] for x in met["x_fitur"])
     assert "random_forest_dengan_prakiraan_BOCOR" in met["ablasi"]
+
+
+def test_s09_waktu_server_wib():
+    """Seluruh waktu backend memakai WIB (UTC+7), selaras dengan Open-Meteo (Asia/Jakarta) dan fitur jam saat latih."""
+    sekarang = datetime.datetime.now()
+    utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    selisih_jam = (sekarang - utc).total_seconds() / 3600.0
+    assert 6.9 < selisih_jam < 7.1
+
+
+def test_s10_respons_f02_hanya_fitur_model(riwayat_uji):
+    """Respons F-02 hanya menampilkan 17 fitur yang dipakai model, bukan prakiraan hujan."""
+    riwayat_uji(np.linspace(50, 40, 30))
+    data = client.post("/keputusan/irigasi", json={"zona_id": ZONA_UJI}).json()
+    fitur = data["masukan_model"]["fitur"]
+    assert len(fitur) == 17
+    assert not any(k.startswith("prakiraan") for k in fitur)
+
+
+def test_s11_f01_melaporkan_mae_konservatif(riwayat_uji):
+    riwayat_uji(np.linspace(50, 40, 30))
+    data = client.get(f"/prediksi/kelembaban?zona={ZONA_UJI}").json()
+    ev = data["evaluasi_model"]
+    assert ev["mae_tanpa_prakiraan_hujan"] > ev["mae"]
+
+
+def test_s12_jendela_prakiraan_mulai_jam_wib_berikutnya(monkeypatch):
+    """Prakiraan Open-Meteo (waktu WIB) harus dimulai dari jam WIB berikutnya, bukan jam UTC."""
+    from app.data import cuaca as modul_cuaca
+    sekarang = datetime.datetime.now().replace(minute=0, second=0, microsecond=0)
+    jam = [sekarang - datetime.timedelta(hours=12) + datetime.timedelta(hours=i) for i in range(72)]
+    hujan = [0.0 if t <= sekarang else 5.0 for t in jam]          # hujan 5 mm/jam hanya MULAI SETELAH jam sekarang
+
+    class Resp:
+        status_code = 200
+        def json(self):
+            return {"hourly": {"time": [t.strftime("%Y-%m-%dT%H:00") for t in jam],
+                               "temperature_2m": [30.0] * 72, "relative_humidity_2m": [70.0] * 72,
+                               "precipitation": hujan, "weather_code": [0] * 72}}
+
+    monkeypatch.setattr(modul_cuaca.requests, "get", lambda *a, **k: Resp())
+    modul_cuaca._cache.clear()
+    hasil = modul_cuaca.fetch_forecast_24h(-6.5971, 106.806)
+    assert hasil["tersedia"] is True
+    assert hasil["total_hujan_6jam"] == pytest.approx(30.0)        # 6 jam ke depan x 5 mm

@@ -35,7 +35,7 @@ Tabel `sensor_logs` (90 hari x 24 jam x 3 zona = 6.480 baris bersih):
 
 - **Pembanding:** persistence (tebak nilai tetap) dan Linear Regression dengan X yang sama. Linear Regression hanya pembanding, tidak dipakai di aplikasi.
 - **Hasil uji (data simulasi), MAE rata-rata 24 jam:** persistence 4.65, Linear Regression 3.62, **Random Forest 2.80** (RMSE 5.79). Galat naik dengan jam: sekitar 0.76 di jam ke-1 dan 3.85 di jam ke-24.
-- **Catatan ablasi F-01:** F-01 masih memakai `prakiraan_hujan_6j/24j`. Tanpa kedua fitur itu MAE naik dari 2.80 ke 4.07 (RMSE 5.79 ke 7.90; MAE jam ke-24 3.85 ke 6.97). Karena prakiraan di data simulasi dibuat dari hujan masa depan, MAE 2.80 kemungkinan **terlalu optimis** dibanding memakai prakiraan Open-Meteo asli. Angka 4.07 lebih aman dipakai sebagai perkiraan konservatif. Model F-01 belum dilatih ulang tanpa prakiraan.
+- **Catatan ablasi F-01:** F-01 masih memakai `prakiraan_hujan_6j/24j`. Tanpa kedua fitur itu MAE naik dari 2.80 ke 4.07 (RMSE 5.79 ke 7.90; MAE jam ke-24 3.85 ke 6.97). Karena prakiraan di data simulasi dibuat dari hujan masa depan, MAE 2.80 kemungkinan **terlalu optimis** dibanding memakai prakiraan Open-Meteo asli. Angka 4.07 lebih aman dipakai sebagai perkiraan konservatif. Model produksi F-01 tetap memakai prakiraan (di lapangan prakiraan Open-Meteo asli membawa informasi, dan tanpanya prediksi tidak naik sebelum hujan). Kedua angka dilaporkan: `metrics_f01.json` menyimpan `ablasi_tanpa_prakiraan` dan API `/prediksi/kelembaban` menampilkan `mae_tanpa_prakiraan_hujan` di `evaluasi_model`.
 - Pita ketidakpastian di aplikasi = prediksi ± RMSE pada jam yang sama.
 
 ## 3. F-02: Random Forest Classifier
@@ -99,3 +99,7 @@ sensor_logs + prakiraan -> app/ml/fitur.py (fungsi tambah_fitur yang SAMA dengan
 3. Label F-02 berasal dari aturan ambang, jadi skornya sebagian besar menunjukkan kemampuan meniru aturan (F1 sekitar 0.70 tanpa fitur ambang).
 4. Skor F-02 bukan probabilitas terkalibrasi.
 5. Fitur diagnosa tanaman (kamera) di aplikasi masih tampilan contoh, belum memakai model.
+
+## Zona waktu
+
+Seluruh waktu backend memakai **WIB (UTC+7)**: `app/main.py` mengatur `TZ=WIB-7` saat start. Alasannya, server Railway berjalan dalam UTC, sedangkan Open-Meteo diminta dalam `Asia/Jakarta` dan fitur jam (`hour_sin`/`hour_cos`) dilatih dari jam lokal. Tanpa pengaturan ini jendela prakiraan hujan 6/24 jam bergeser 7 jam. Data sensor yang tersimpan sebelum perubahan ini bertimestamp UTC, jadi sekitar 24 jam pertama setelah deploy riwayatnya bercampur.

@@ -47,7 +47,12 @@ class NotificationService extends ChangeNotifier {
 
     const androidSettings =
         AndroidInitializationSettings('@mipmap/ic_launcher');
-    const initSettings = InitializationSettings(android: androidSettings);
+    const darwinSettings = DarwinInitializationSettings();
+    const initSettings = InitializationSettings(
+      android: androidSettings,
+      iOS: darwinSettings,
+      macOS: darwinSettings,
+    );
 
     try {
       await _localNotifications.initialize(
@@ -121,7 +126,8 @@ class NotificationService extends ChangeNotifier {
     _notifications.insert(0, item);
     notifyListeners();
 
-    // 2. Tampilkan di sistem HP
+    // 2. Tampilkan di sistem HP (lewati bila plugin belum terinisialisasi, supaya tidak crash di iOS/macOS)
+    if (!_isInitialized) return;
     String channelId;
     String channelName;
     Importance importance;
@@ -163,7 +169,12 @@ class NotificationService extends ChangeNotifier {
       styleInformation: BigTextStyleInformation(body),
     );
 
-    final notificationDetails = NotificationDetails(android: androidDetails);
+    const darwinDetails = DarwinNotificationDetails();
+    final notificationDetails = NotificationDetails(
+      android: androidDetails,
+      iOS: darwinDetails,
+      macOS: darwinDetails,
+    );
     final notificationId = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
     try {
