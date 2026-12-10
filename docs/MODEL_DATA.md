@@ -35,29 +35,45 @@ Tabel `sensor_logs` (90 hari x 24 jam x 3 zona = 6.480 baris bersih):
 
 - **Pembanding:** persistence (tebak nilai tetap) dan Linear Regression dengan X yang sama. Linear Regression hanya pembanding, tidak dipakai di aplikasi.
 - **Hasil uji (data simulasi), MAE rata-rata 24 jam:** persistence 4.65, Linear Regression 3.62, **Random Forest 2.80** (RMSE 5.79). Galat naik dengan jam: sekitar 0.76 di jam ke-1 dan 3.85 di jam ke-24.
+- **Catatan ablasi F-01:** F-01 masih memakai `prakiraan_hujan_6j/24j`. Tanpa kedua fitur itu MAE naik dari 2.80 ke 4.07 (RMSE 5.79 ke 7.90; MAE jam ke-24 3.85 ke 6.97). Karena prakiraan di data simulasi dibuat dari hujan masa depan, MAE 2.80 kemungkinan **terlalu optimis** dibanding memakai prakiraan Open-Meteo asli. Angka 4.07 lebih aman dipakai sebagai perkiraan konservatif. Model F-01 belum dilatih ulang tanpa prakiraan.
 - Pita ketidakpastian di aplikasi = prediksi ± RMSE pada jam yang sama.
 
 ## 3. F-02: Random Forest Classifier
 
 - **Tujuan:** perlu / tidak perlu irigasi dalam 6 jam ke depan.
-- **X:** 19 fitur yang sama dengan F-01.
+- **X (17 fitur):** sama dengan F-01 **tanpa** `prakiraan_hujan_6j` dan `prakiraan_hujan_24j`. Alasannya: di data simulasi prakiraan dibuat dari hujan masa depan yang juga menentukan label, jadi memakainya sebagai fitur membuat skor tidak jujur (lihat bagian ablasi).
 - **y:** 1 jika kelembaban tanah turun di bawah ambang tanaman dalam 6 jam ke depan **dan** hujan nyata 6 jam ke depan < 1 mm; selain itu 0.
+- **Aturan hujan (eksplisit, di luar model):** prakiraan hujan 6 jam >= 1 mm membuat keputusan "tidak perlu" (`sumber_keputusan: aturan_hujan`).
 - **Keputusan:** skor >= 0.50 = perlu; 0.35 sampai 0.50 = tidak yakin; di bawahnya tidak perlu. Skor adalah proporsi suara pohon, **bukan probabilitas terkalibrasi**.
-- **Aturan pengaman:** kelembaban <= ambang - 15 poin dan prakiraan hujan 6 jam < 1 mm langsung "perlu" (ditandai `sumber_keputusan: aturan_pengaman`).
+- **Aturan pengaman:** kelembaban <= ambang - 15 poin dan prakiraan hujan 6 jam < 1 mm langsung "perlu" (`sumber_keputusan: aturan_pengaman`).
+- **Pemilihan model:** konfigurasi Random Forest (kedalaman 4/6/10) dipilih lewat validasi silang deret waktu pada 85% data awal; data uji dinilai sekali. Terpilih: `random_forest_kedalaman_10`. Hanya 5 lipatan dipakai dengan jumlah positif per lipatan [421, 493, 139, 14, 38], jadi hasilnya berisik.
 - **Hasil uji (data simulasi, 103 kasus "perlu" dari 879):**
 
 | Model | Precision | Recall | F1 |
 |---|---|---|---|
 | Aturan ambang sederhana | 0.856 | 0.748 | 0.798 |
-| Logistic Regression | 0.944 | 0.981 | 0.962 |
-| **Random Forest (dipakai)** | 0.805 | 0.961 | 0.876 |
+| Logistic Regression | 0.773 | 0.990 | 0.868 |
+| **Random Forest (dipakai)** | 0.744 | 0.961 | 0.839 |
+| Sistem utuh: Random Forest + aturan hujan | 0.867 | 0.951 | 0.907 |
 
-  Pada data simulasi ini Logistic Regression sedikit lebih baik daripada Random Forest. Random Forest tetap dipakai karena keputusan tim memakai satu keluarga model; hal ini dicatat di `metrics_f02.json` (`alasan_pemilihan`).
-- **Catatan data:** proporsi kelas "perlu" berbeda antar bagian data (train 27.8%, validasi 4.3%, uji 11.7%) karena pembagian berdasarkan waktu. Validasi hanya 38 kasus positif, sehingga ambang tidak dituning di situ (tetap 0.50).
+  Recall RF 0.961 memenuhi target produk >= 0.90. Ini dilaporkan sebagai hasil, bukan dipakai untuk menyetel model. Logistic Regression dan Random Forest berbeda tipis; LR sedikit unggul di data uji, RF unggul di PR-AUC validasi silang (0.932 vs 0.850). RF dipakai karena keputusan produk (satu keluarga dengan F-01), bukan karena paling akurat. Teks lengkapnya dibuat otomatis dari angka di `metrics_f02.json` (`alasan_pemilihan`).
+- **Catatan data:** proporsi kelas "perlu" berbeda antar bagian data karena pembagian berdasarkan waktu (uji 11.7%). Karena positif di validasi hanya 38, ambang skor tidak dituning (tetap 0.50).
+
+### Ablasi F-02 (data uji, ambang 0.50)
+
+| Varian | Precision | Recall | F1 |
+|---|---|---|---|
+| RF, 17 fitur (dipakai) | 0.744 | 0.961 | 0.839 |
+| RF, 19 fitur dengan prakiraan (**bocor**) | 0.833 | 0.971 | 0.897 |
+| LR, 19 fitur dengan prakiraan (**bocor**) | 0.919 | 0.990 | 0.953 |
+| RF tanpa fitur ambang (`selisih_ambang`, `ambang_siram`) | 0.535 | 0.971 | 0.690 |
+| LR tanpa fitur ambang | 0.545 | 0.990 | 0.703 |
+
+Baris "bocor" hanya pembanding, tidak dilaporkan sebagai hasil. **Batasan label:** label dibuat dari aturan ambang tanaman yang diterapkan ke kelembaban masa depan, sehingga F-02 sebagian besar belajar meniru aturan itu. Tanpa fitur ambang F1 turun ke sekitar 0.70. Jadi angka F-02 menunjukkan kemampuan meniru aturan di data simulasi, bukan kemampuan menebak kebutuhan siram nyata di lahan. Validasi dengan data sensor dan keputusan petani sesungguhnya masih diperlukan.
 
 ## 4. Contoh satu baris: dari data ke keluaran
 
-Lihat `contoh_masukan_keluaran` di `app/ml/model/metrics_f01.json` dan `metrics_f02.json` (satu baris data uji lengkap dengan X, y aktual, dan keluaran model). Contoh F-02 (zone_a, cabai): kelembaban 40.85% (ambang 45%, selisih -4.15), turun sekitar 1 poin per jam, tanpa hujan, skor 0.999, keputusan **perlu**, dan y aktual = 1.
+Lihat `contoh_masukan_keluaran` di `app/ml/model/metrics_f01.json` dan `metrics_f02.json` (satu baris data uji lengkap dengan X, y aktual, dan keluaran model). Contoh F-02 (zone_a, cabai): kelembaban 40.52% (ambang 45%, selisih -4.48), tanpa hujan, skor 1.000, keputusan **perlu**, dan y aktual = 1.
 
 ## 5. Alur ke aplikasi (satu jalur yang sama)
 
@@ -79,18 +95,7 @@ sensor_logs + prakiraan -> app/ml/fitur.py (fungsi tambah_fitur yang SAMA dengan
 ## 6. Batasan yang perlu disebut saat presentasi
 
 1. Data simulasi: hasil belum membuktikan performa di lahan.
-2. Prakiraan hujan di data latih disimulasikan dari hujan masa depan + galat; di produksi memakai Open-Meteo asli.
-3. Skor F-02 bukan probabilitas terkalibrasi.
-4. Fitur diagnosa tanaman (kamera) di aplikasi masih tampilan contoh, belum memakai model.
-
-
-## Uji tanpa fitur prakiraan hujan (cek kebocoran)
-
-Fitur `prakiraan_hujan_6j/24j` di data simulasi dibuat dari hujan masa depan plus galat, sehingga bisa membuat skor terlalu bagus. Untuk memeriksa, F-02 dilatih ulang tanpa kedua fitur itu (pembagian data dan model sama, 103 kasus positif di data uji):
-
-| Fitur | Precision | Recall | F1 |
-|---|---|---|---|
-| 19 fitur (dipakai) | 0.82 | 0.97 | 0.89 |
-| 17 fitur, tanpa prakiraan hujan | 0.74 | 0.96 | 0.84 |
-
-Selisihnya kecil (recall hampir sama, presisi turun ±8 poin), jadi model tidak bergantung pada prakiraan. Di lapangan prakiraan berasal dari Open-Meteo, dan aturan hujan tetap dijaga oleh aturan pengaman. Angka ini dari data simulasi, bukan bukti performa di lapangan.
+2. Prakiraan hujan di data latih disimulasikan dari hujan masa depan + galat; di produksi memakai Open-Meteo asli. F-02 tidak memakainya sebagai fitur, F-01 memakainya (MAE kemungkinan optimis, lihat catatan ablasi F-01).
+3. Label F-02 berasal dari aturan ambang, jadi skornya sebagian besar menunjukkan kemampuan meniru aturan (F1 sekitar 0.70 tanpa fitur ambang).
+4. Skor F-02 bukan probabilitas terkalibrasi.
+5. Fitur diagnosa tanaman (kamera) di aplikasi masih tampilan contoh, belum memakai model.

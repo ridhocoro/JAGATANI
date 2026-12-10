@@ -47,6 +47,12 @@ FEATURE_COLUMNS: List[str] = [
 ]
 
 # Penjelasan tiap fitur, dipakai untuk dokumentasi dan respons API.
+# F-02 TIDAK memakai prakiraan hujan sebagai fitur: di data simulasi prakiraan dibuat dari hujan masa depan
+# (yang juga menentukan label), sehingga menaikkan skor secara tidak jujur. Hujan ditangani oleh aturan eksplisit
+# di inferensi (prakiraan >= 1 mm dalam 6 jam -> tunda siram). F-01 tetap memakainya (lihat ablasi di metrics_f01.json).
+FEATURE_COLUMNS_F02 = [c for c in FEATURE_COLUMNS if not c.startswith("prakiraan_hujan")]
+INDEKS_F02 = [FEATURE_COLUMNS.index(c) for c in FEATURE_COLUMNS_F02]
+
 KETERANGAN_FITUR: Dict[str, str] = {
     "kelembaban_tanah": "Kelembaban tanah saat ini (sensor tanah, %)",
     "soil_lag1": "Kelembaban tanah 1 jam lalu",

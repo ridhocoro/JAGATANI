@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from app.data.cuaca import fetch_forecast_24h
-from app.ml.fitur import (FEATURE_COLUMNS, HORIZON_JAM, RIWAYAT_MINIMAL_JAM, bangun_fitur_langsung)
+from app.ml.fitur import (FEATURE_COLUMNS, HORIZON_JAM, INDEKS_F02, RIWAYAT_MINIMAL_JAM, bangun_fitur_langsung)
 from app.zona import ambang_zona, info_zona
 
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -295,7 +295,7 @@ def keputusan_irigasi(zona_id: str, override_sensor: Optional[Dict[str, Any]] = 
     th = float(metrik.get("ambang_keputusan_skor", 0.5))
     bawah = float(metrik.get("ambang_tidak_yakin_bawah", max(0.0, th - 0.15)))
 
-    skor = float(model.predict_proba(m["X"])[0][1])
+    skor = float(model.predict_proba(m["X"][:, INDEKS_F02])[0][1])   # F-02 tanpa fitur prakiraan hujan
     sumber_keputusan = "model_random_forest"
 
     if not cuaca["tersedia"]:
@@ -310,6 +310,12 @@ def keputusan_irigasi(zona_id: str, override_sensor: Optional[Dict[str, Any]] = 
         alasan = (f"Kelembaban tanah {tanah:.1f}% sudah {ambang - tanah:.0f} poin di bawah ambang {cfg['tanaman']} "
                   f"{ambang:.0f}% dan tidak ada prakiraan hujan ({hujan6:.1f} mm dalam 6 jam).")
         aksi = "Siram sekarang"
+    elif skor >= th and hujan6 >= 1.0:
+        # Hujan ditangani aturan eksplisit karena model F-02 tidak melihat prakiraan hujan
+        keputusan, sumber_keputusan = "tidak_perlu", "aturan_hujan"
+        alasan = (f"Kelembaban tanah {tanah:.1f}% (ambang {cfg['tanaman']} {ambang:.0f}%) cenderung turun, tetapi diprakirakan "
+                  f"hujan {hujan6:.1f} mm dalam 6 jam. Penyiraman ditunda supaya air tidak terbuang.")
+        aksi = "Tunda, pantau hujan"
     elif skor >= th:
         keputusan = "perlu"
         alasan = (f"Kelembaban tanah {tanah:.1f}% (ambang {cfg['tanaman']} {ambang:.0f}%) dan diperkirakan turun di bawah "
