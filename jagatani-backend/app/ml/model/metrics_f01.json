@@ -1,7 +1,7 @@
 {
   "fitur_id": "F-01",
   "nama_fitur": "Prediksi kelembaban tanah 24 jam ke depan",
-  "tanggal_latih": "2026-12-10 08:11:56.274132",
+  "tanggal_latih": "2026-12-10 11:11:50.534497",
   "model_terpilih": "random_forest_regressor",
   "jenis_data": "sintetis (generator, bukan pengukuran lapangan)",
   "jumlah_sampel_latih": 4434,
@@ -108,6 +108,37 @@
     }
   },
   "alasan_pemilihan": "Random Forest dipakai sebagai model produksi (satu keluarga model dengan F-02). Pada data uji, MAE Random Forest 2.802 lebih rendah dari Linear Regression 3.624 dan persistence 4.649.",
+  "ablasi_tanpa_prakiraan": {
+    "mae": 4.073,
+    "rmse": 7.902,
+    "mae_per_horizon_jam": [
+      0.671,
+      1.005,
+      1.342,
+      1.674,
+      2.017,
+      2.335,
+      2.651,
+      2.951,
+      3.241,
+      3.541,
+      3.821,
+      4.089,
+      4.363,
+      4.627,
+      4.887,
+      5.136,
+      5.391,
+      5.625,
+      5.849,
+      6.061,
+      6.278,
+      6.503,
+      6.724,
+      6.972
+    ],
+    "keterangan": "RF dilatih tanpa prakiraan_hujan_6j/24j. Perkiraan konservatif: prakiraan simulasi bocor dari hujan masa depan, sedangkan prakiraan Open-Meteo asli memiliki galat sendiri."
+  },
   "mae_model_terpilih": 2.802,
   "rmse_model_terpilih": 5.787,
   "mae_per_horizon_jam": [
@@ -209,7 +240,8 @@
   },
   "catatan": [
     "Seluruh angka dari data sintetis. Belum divalidasi dengan sensor fisik.",
-    "Pita ketidakpastian di API memakai RMSE per horizon dari data uji."
+    "Pita ketidakpastian di API memakai RMSE per horizon dari data uji.",
+    "MAE model produksi kemungkinan optimis (prakiraan hujan simulasi bocor); lihat ablasi_tanpa_prakiraan."
   ],
   "kriteria_produk": {
     "target_mae": "<= 5.0 persen poin kelembaban",

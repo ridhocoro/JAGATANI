@@ -22,7 +22,8 @@ import numpy as np
 import pandas as pd
 
 from app.data.cuaca import fetch_forecast_24h
-from app.ml.fitur import (FEATURE_COLUMNS, HORIZON_JAM, INDEKS_F02, RIWAYAT_MINIMAL_JAM, bangun_fitur_langsung)
+from app.ml.fitur import (FEATURE_COLUMNS, FEATURE_COLUMNS_F02, HORIZON_JAM, INDEKS_F02, RIWAYAT_MINIMAL_JAM,
+                          bangun_fitur_langsung)
 from app.zona import ambang_zona, info_zona
 
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -260,7 +261,10 @@ def prediksi_kelembaban(zona_id: str, lat: Optional[float] = None, lng: Optional
         "model_digunakan": metrik.get("model_terpilih", "random_forest_regressor"),
         "evaluasi_model": {
             "mae": mae, "rmse": rmse, "satuan": "poin persen kelembaban",
-            "keterangan": "MAE dan RMSE dari data uji simulasi. Pita ketidakpastian = prediksi ±1 RMSE pada horizon yang sama.",
+            "mae_tanpa_prakiraan_hujan": (metrik.get("ablasi_tanpa_prakiraan") or {}).get("mae"),
+            "keterangan": ("MAE dan RMSE dari data uji simulasi. Prakiraan hujan di data simulasi dibuat dari hujan masa depan, "
+                           "jadi MAE kemungkinan optimis; mae_tanpa_prakiraan_hujan adalah perkiraan konservatif. "
+                           "Pita ketidakpastian = prediksi ±1 RMSE pada horizon yang sama."),
         },
         "cuaca_open_meteo": {
             "mode": "live" if m["cuaca"]["tersedia"] else "tidak_tersedia",
@@ -369,7 +373,11 @@ def keputusan_irigasi(zona_id: str, override_sensor: Optional[Dict[str, Any]] = 
             "suhu_udara": m["info"]["fitur"]["suhu_udara"],
             "prakiraan_hujan_6jam_mm": hujan6,
         },
-        "masukan_model": {"jam_riwayat_asli": m["info"]["jam_riwayat_asli"], "fitur": m["info"]["fitur"]},
+        "masukan_model": {
+            "jam_riwayat_asli": m["info"]["jam_riwayat_asli"],
+            "fitur": {k: m["info"]["fitur"][k] for k in FEATURE_COLUMNS_F02},
+            "catatan": "Prakiraan hujan bukan fitur model F-02; dipakai oleh aturan hujan (prakiraan 6 jam >= 1 mm = tunda).",
+        },
         "model_info": {
             "nama": metrik.get("model_terpilih", "random_forest_classifier"),
             "fokus_optimasi": "Recall tinggi (jangan sampai tanah kering terlewat)",

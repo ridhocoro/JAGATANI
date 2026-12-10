@@ -15,7 +15,7 @@ from sklearn.linear_model import LinearRegression
 
 from app.data.preprocess import clean_sensor_data, split_data_time_based
 from app.ml.evaluasi import evaluate_regression, mae_per_horizon, rmse_per_horizon
-from app.ml.fitur import FEATURE_COLUMNS, KETERANGAN_FITUR, TARGET_F01, siapkan_matriks_latih
+from app.ml.fitur import FEATURE_COLUMNS, FEATURE_COLUMNS_F02, KETERANGAN_FITUR, TARGET_F01, siapkan_matriks_latih
 from app.ml.model_rf import RandomForestPerubahan
 
 MODEL_DIR = os.path.join(os.path.dirname(__file__), "model")
@@ -56,6 +56,16 @@ def train_f01_models():
     rmse_h = rmse_per_horizon(y_test, pred_rf)
     mae_h = mae_per_horizon(y_test, pred_rf)
 
+    # Ablasi: tanpa fitur prakiraan hujan. Di data simulasi prakiraan dibuat dari hujan masa depan, jadi MAE di atas
+    # kemungkinan optimis. Angka ini hanya pembanding (model produksi tetap memakai prakiraan, karena di lapangan
+    # prakiraan Open-Meteo asli membawa informasi).
+    idx_tanpa = [FEATURE_COLUMNS.index(c) for c in FEATURE_COLUMNS_F02]
+    rf_tanpa = RandomForestPerubahan(**RF_PARAMS).fit(X_train[:, idx_tanpa], y_train)
+    pred_tanpa = rf_tanpa.predict(X_test[:, idx_tanpa])
+    eval_tanpa = evaluate_regression(y_test, pred_tanpa)
+    mae_h_tanpa = mae_per_horizon(y_test, pred_tanpa)
+    print(f"[F-01] RF tanpa prakiraan hujan  MAE {eval_tanpa['mae']}  RMSE {eval_tanpa['rmse']}")
+
     # Contoh nyata: satu baris data uji -> X yang dimasukkan -> y aktual vs prediksi
     idx = int(len(test_df) // 2)
     baris = test_df.iloc[idx]
@@ -91,6 +101,12 @@ def train_f01_models():
             "Random Forest dipakai sebagai model produksi (satu keluarga model dengan F-02). Pada data uji, MAE Random Forest "
             f"{eval_rf['mae']} lebih rendah dari Linear Regression {eval_lr['mae']} dan persistence {eval_base['mae']}."
         ),
+        "ablasi_tanpa_prakiraan": {
+            "mae": eval_tanpa["mae"], "rmse": eval_tanpa["rmse"],
+            "mae_per_horizon_jam": mae_h_tanpa,
+            "keterangan": ("RF dilatih tanpa prakiraan_hujan_6j/24j. Perkiraan konservatif: prakiraan simulasi bocor dari hujan masa depan, "
+                           "sedangkan prakiraan Open-Meteo asli memiliki galat sendiri."),
+        },
         "mae_model_terpilih": eval_rf["mae"],
         "rmse_model_terpilih": eval_rf["rmse"],
         "mae_per_horizon_jam": mae_h,
@@ -100,6 +116,7 @@ def train_f01_models():
         "catatan": [
             "Seluruh angka dari data sintetis. Belum divalidasi dengan sensor fisik.",
             "Pita ketidakpastian di API memakai RMSE per horizon dari data uji.",
+            "MAE model produksi kemungkinan optimis (prakiraan hujan simulasi bocor); lihat ablasi_tanpa_prakiraan.",
         ],
         "kriteria_produk": {
             "target_mae": "<= 5.0 persen poin kelembaban",

@@ -1,4 +1,13 @@
 import os
+import time
+
+# Seluruh waktu di backend memakai WIB (UTC+7): Open-Meteo diminta timezone Asia/Jakarta, dan fitur jam
+# (hour_sin/hour_cos) dilatih dari jam lokal. Di Railway jam server default UTC, jadi tanpa ini
+# jendela prakiraan hujan dan fitur jam bergeser 7 jam. Format "WIB-7" tidak butuh paket tzdata.
+os.environ["TZ"] = "WIB-7"
+if hasattr(time, "tzset"):
+    time.tzset()
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Dict, Any
