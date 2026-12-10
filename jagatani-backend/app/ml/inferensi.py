@@ -38,16 +38,67 @@ _cache: Dict[str, Any] = {}
 # --------------------------------------------------------------------------------------
 # Model dan metrik
 # --------------------------------------------------------------------------------------
+_galat: Dict[str, str] = {}     # penyebab gagal muat per model ('f01' / 'f02')
+_status_latih = {"sedang_berjalan": False, "terakhir": None}
+
+
 def muat_model(nama: str):
-    """nama: 'f01' atau 'f02'. Mengembalikan (model, metrik) atau (None, None) bila belum dilatih."""
+    """nama: 'f01' atau 'f02'. Mengembalikan (model, metrik); (None, None) bila belum dilatih atau gagal dimuat.
+    Penyebab gagal dimuat (mis. beda versi scikit-learn) disimpan di _galat dan tidak membuat server error."""
+    if nama not in ("f01", "f02"):
+        raise ValueError("nama model harus 'f01' atau 'f02'")
     if nama not in _cache:
         path_model = os.path.join(MODEL_DIR, f"model_{'kelembaban_f01' if nama == 'f01' else 'irigasi_f02'}.joblib")
         path_metrik = os.path.join(MODEL_DIR, f"metrics_{nama}.json")
         if not os.path.exists(path_model):
+            _galat[nama] = "file model tidak ditemukan"
             return None, None
-        metrik = json.load(open(path_metrik)) if os.path.exists(path_metrik) else {}
-        _cache[nama] = (joblib.load(path_model), metrik)
+        try:
+            metrik = json.load(open(path_metrik)) if os.path.exists(path_metrik) else {}
+            _cache[nama] = (joblib.load(path_model), metrik)
+            _galat.pop(nama, None)
+        except Exception as e:   # beda versi scikit-learn/numpy, file rusak, dll.
+            _galat[nama] = f"{type(e).__name__}: {str(e)[:200]}"
+            return None, None
     return _cache[nama]
+
+
+def galat_model() -> Dict[str, str]:
+    return dict(_galat)
+
+
+def status_pelatihan() -> Dict[str, Any]:
+    return dict(_status_latih)
+
+
+def latih_ulang_jika_perlu(sinkron: bool = False) -> bool:
+    """Jika F-01 atau F-02 gagal dimuat, latih ulang dari data simulasi dengan versi library yang terpasang.
+    Berjalan di latar belakang (sinkron=False) supaya server langsung hidup. Mengembalikan True bila pelatihan dimulai."""
+    if _status_latih["sedang_berjalan"]:
+        return False
+    if all(muat_model(n)[0] is not None for n in ("f01", "f02")):
+        return False
+
+    def _kerja():
+        try:
+            from app.ml.latih_kelembaban import train_f01_models
+            from app.ml.latih_irigasi import train_f02_models
+            train_f01_models()
+            train_f02_models()
+            segarkan_cache_model()
+            _status_latih["terakhir"] = "berhasil"
+        except Exception as e:
+            _status_latih["terakhir"] = f"gagal: {type(e).__name__}: {str(e)[:200]}"
+        finally:
+            _status_latih["sedang_berjalan"] = False
+
+    _status_latih["sedang_berjalan"] = True
+    if sinkron:
+        _kerja()
+    else:
+        import threading
+        threading.Thread(target=_kerja, daemon=True).start()
+    return True
 
 
 def segarkan_cache_model() -> None:

@@ -10,7 +10,7 @@ from typing import Any, Dict
 
 from fastapi import APIRouter
 
-from app.ml.inferensi import muat_model, riwayat_per_jam
+from app.ml.inferensi import galat_model, muat_model, riwayat_per_jam, status_pelatihan
 from app.zona import ZONA
 
 router = APIRouter()
@@ -32,13 +32,11 @@ def daftar_lahan() -> Dict[str, Any]:
 @router.get("/kesehatan")
 def kesehatan() -> Dict[str, Any]:
     model = {}
-    for kode, nama in (("f01", "model_kelembaban_f01.joblib"), ("f02", "model_irigasi_f02.joblib")):
-        try:
-            muat_model(nama)
-            ada = True
-        except Exception:
-            ada = False
+    for kode in ("f01", "f02"):
+        ada = muat_model(kode)[0] is not None
         info = {"termuat": ada}
+        if not ada and kode in galat_model():
+            info["penyebab"] = galat_model()[kode]
         metrik = os.path.join(MODEL_DIR, f"metrics_{kode}.json")
         if os.path.exists(metrik):
             with open(metrik, encoding="utf-8") as f:
@@ -61,4 +59,14 @@ def kesehatan() -> Dict[str, Any]:
                 "siap_prediksi": bool(len(r) >= 6 and umur <= 180),
             }
     semua_model = all(v["termuat"] for v in model.values())
-    return {"status": "ok" if semua_model else "model_belum_termuat", "model": model, "zona": zona}
+    pelatihan = status_pelatihan()
+    if semua_model:
+        status = "ok"
+    elif pelatihan["sedang_berjalan"]:
+        status = "model_sedang_dilatih_ulang"
+    else:
+        status = "model_belum_termuat"
+    hasil = {"status": status, "model": model, "zona": zona}
+    if pelatihan["terakhir"]:
+        hasil["pelatihan_ulang_terakhir"] = pelatihan["terakhir"]
+    return hasil

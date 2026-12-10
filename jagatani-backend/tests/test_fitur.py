@@ -190,3 +190,22 @@ def test_s07_lahan_dan_kesehatan():
     assert k["status"] == "ok"
     assert k["model"]["f01"]["model"] == "random_forest_regressor"
     assert k["model"]["f02"]["model"] == "random_forest_classifier"
+
+
+def test_s08_model_gagal_dimuat_dilatih_ulang(monkeypatch, tmp_path):
+    """Model rusak / beda versi library: server tidak error, /kesehatan menyebut penyebab, lalu dilatih ulang."""
+    import joblib
+    asli = joblib.load
+    def rusak(*a, **k):
+        raise RuntimeError("versi tidak cocok (simulasi)")
+    monkeypatch.setattr(joblib, "load", rusak)
+    inferensi.segarkan_cache_model()
+    r = client.get("/kesehatan").json()
+    assert r["status"] == "model_belum_termuat"
+    assert "versi tidak cocok" in r["model"]["f01"]["penyebab"]
+    # prediksi tetap menjawab dengan status yang jelas, bukan error 500
+    p = client.get("/prediksi/kelembaban?zona=zone_a")
+    assert p.status_code == 200 and p.json()["status"] != "success"
+    monkeypatch.setattr(joblib, "load", asli)
+    inferensi.segarkan_cache_model()
+    assert client.get("/kesehatan").json()["status"] == "ok"
